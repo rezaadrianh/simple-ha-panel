@@ -2,8 +2,8 @@
 set -eu
 export PANEL_DATA_DIR=/data
 if [ -f /data/options.json ]; then
-  export PANEL_INGRESS=1
   python /app/app_options.py
+  exec python /app/ha_app.py
 else
   python /app/bootstrap.py
 fi

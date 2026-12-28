@@ -43,7 +43,11 @@ Open http://127.0.0.1:8099/. The generated passwords are in `private/access.json
 
 ### Home Assistant OS
 
-The local app targets Home Assistant 2026.12 or later on amd64 and aarch64. Copy the `simple_ha_panel` folder into `/local_apps/simple_ha_panel`. In Home Assistant, open **Settings → Apps → Install app**, check for updates, and install **Simple HA Panel** from **Local apps**. Set two distinct ASCII passwords of at least 16 characters under **Configuration**, then start the app and open its web UI. The dashboard uses the Home Assistant Ingress session. Setup asks for the app's admin password.
+The app targets Home Assistant 2026.12 or later on amd64 and aarch64. In Home Assistant, open **Settings → Apps → Install app → ⋮ → Repositories** and add `https://github.com/rezaadrianh/simple-ha-panel`. Find **Simple HA Panel** and select **Install**. Set two distinct ASCII passwords of at least 16 characters under **Configuration**, then start the app and open its web UI. The dashboard uses the Home Assistant Ingress session. Setup asks for the app's admin password. Install later updates from the app's page in Home Assistant.
+
+For direct access from older Safari, place a trusted certificate and its private key in `/ssl/simple-ha-panel/server.crt` and `/ssl/simple-ha-panel/server.key`. Enable `lan_https` in the app configuration, map TCP port 18443 under **Network**, and restart the app. Open the HTTPS URL using the address or hostname covered by the certificate. Sign in as `panel` with the configured panel password. Keep the port on your private network.
+
+An app installed from a local folder has a separate app identity from the repository app. Back up the local app data before moving deployments. Import its mappings and migrate the power ledger before enabling actions.
 
 For the local folder and install workflow, see the [Home Assistant local app guide](https://contributors.home-assistant.io/apps/first-app/). For the repository-based installation workflow, see the [repository guide](https://contributors.home-assistant.io/apps/guides/repository/).
 

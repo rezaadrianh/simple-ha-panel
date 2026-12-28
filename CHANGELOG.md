@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.3 preview
+
+- Documented installation and updates from the Home Assistant app repository.
+- Added optional authenticated LAN HTTPS for Home Assistant OS.
+- Added a read-only controls setting to support migration checks.
+
 ## 1.0.2 preview
 
 - Added guided mappings for computer power, protected outlets, and paired scenes.

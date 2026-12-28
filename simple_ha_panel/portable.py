@@ -85,8 +85,8 @@ class Portable:
                 self.changing = False
                 self.gate.notify_all()
 
-    def authorized(self, environ, user):
-        if user == "admin" and os.environ.get("PANEL_INGRESS") == "1":
+    def authorized(self, environ, user, ingress=False):
+        if user == "admin" and ingress:
             return secrets.compare_digest(environ.get("HTTP_X_PANEL_ADMIN", "").encode(),
                                           self.keys["admin"].encode())
         expected = "Basic " + base64.b64encode(
@@ -94,7 +94,9 @@ class Portable:
         return secrets.compare_digest(environ.get("HTTP_AUTHORIZATION", ""), expected)
 
     def __call__(self, environ, start):
-        ingress = os.environ.get("PANEL_INGRESS") == "1"
+        return self.handle(environ, start, os.environ.get("PANEL_INGRESS") == "1")
+
+    def handle(self, environ, start, ingress):
         if ingress:
             if environ.get("REMOTE_ADDR") != "172.30.32.2" or not environ.get("HTTP_X_REMOTE_USER_ID"):
                 return Panel.reply(start, "403 Forbidden", {"error": "Ingress access required."})
@@ -103,7 +105,7 @@ class Portable:
         demo = path == "/demo" or path.startswith("/demo/")
         if setup or demo:
             ingress_page = ingress and (demo or (path in {"/setup", "/setup/"} and environ["REQUEST_METHOD"] == "GET"))
-            if not ingress_page and not self.authorized(environ, "admin"):
+            if not ingress_page and not self.authorized(environ, "admin", ingress):
                 if ingress:
                     return Panel.reply(start, "403 Forbidden", {"error": "Admin sign-in required."})
                 return Panel.reply(start, "401 Unauthorized", {"error": "Admin sign-in required."},
@@ -206,6 +208,9 @@ class Portable:
                 return Panel.reply(start, "503 Service Unavailable", {"error": "Complete setup first."})
             self.active += 1
         try:
+            if (os.environ.get("PANEL_CONTROL_READ_ONLY") == "1"
+                    and environ["REQUEST_METHOD"] == "POST"):
+                return Panel.reply(start, "403 Forbidden", {"error": "Panel controls are disabled."})
             if ingress:
                 # The Supervisor has already authenticated this request.
                 credentials = ("panel:" + self.keys["panel"]).encode()
