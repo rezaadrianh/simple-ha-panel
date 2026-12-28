@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.5 preview
+
+- Refresh the power ledger at activation during a migration.
+- Block migration activation if the latest ledger contains an unresolved power action.
+- Added a one-click link to add the app repository to Home Assistant.
+
 ## 1.0.4 preview
 
 - Added startup import of private configuration and a consistent SQLite ledger snapshot for migration.

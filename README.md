@@ -43,6 +43,8 @@ Open http://127.0.0.1:8099/. The generated passwords are in `private/access.json
 
 ### Home Assistant OS
 
+[![Add Simple HA Panel to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Frezaadrianh%2Fsimple-ha-panel)
+
 The app targets Home Assistant 2026.12 or later on amd64 and aarch64. In Home Assistant, open **Settings → Apps → Install app → ⋮ → Repositories** and add `https://github.com/rezaadrianh/simple-ha-panel`. Find **Simple HA Panel** and select **Install**. Set two distinct ASCII passwords of at least 16 characters under **Configuration**, then start the app and open its web UI. The dashboard uses the Home Assistant Ingress session. Setup asks for the app's admin password. Install later updates from the app's page in Home Assistant.
 
 For direct access from older Safari, place a trusted certificate and its private key in `/ssl/simple-ha-panel/server.crt` and `/ssl/simple-ha-panel/server.key`. Enable `lan_https` in the app configuration, map TCP port 18443 under **Network**, and restart the app. Open the HTTPS URL using the address or hostname covered by the certificate. Sign in as `panel` with the configured panel password. Keep the port on your private network.
