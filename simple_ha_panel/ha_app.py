@@ -1,5 +1,6 @@
 """Serve trusted Supervisor ingress and optional authenticated LAN HTTPS."""
 import json
+import hashlib
 import os
 from pathlib import Path
 import signal
@@ -11,22 +12,39 @@ from waitress import create_server
 from portable import Portable, write_private
 
 
-def import_migration(data):
+def import_migration(data, read_only):
     source = Path("/config/migration")
     config, database = source / "config.json", source / "power.sqlite3"
     destination = data / "config.json"
-    if destination.exists() or not config.is_file():
+    activation = source / "activation.sqlite3"
+    receipt = data / "activation.sha256"
+    refresh = not read_only and activation.is_file()
+    if refresh:
+        digest = hashlib.sha256(activation.read_bytes()).hexdigest()
+        if receipt.exists() and receipt.read_text(encoding="ascii") == digest:
+            return
+        database = activation
+    elif destination.exists() or not config.is_file():
         return
     pending_copy = data / "power.sqlite3.incoming"
     try:
         with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as original:
             if original.execute("PRAGMA quick_check").fetchone() != ("ok",):
                 raise ValueError("Invalid migration ledger.")
+            if refresh and original.execute(
+                "SELECT 1 FROM actions WHERE status = 'pending' LIMIT 1"
+            ).fetchone():
+                raise ValueError("A pending power action prevents activation.")
             with sqlite3.connect(pending_copy) as copy:
                 original.backup(copy)
         pending_copy.chmod(0o600)
+        for suffix in ("-wal", "-shm", "-journal"):
+            (data / ("power.sqlite3" + suffix)).unlink(missing_ok=True)
         pending_copy.replace(data / "power.sqlite3")
-        write_private(destination, json.loads(config.read_text(encoding="utf-8")))
+        if not destination.exists():
+            write_private(destination, json.loads(config.read_text(encoding="utf-8")))
+        if refresh:
+            receipt.write_text(digest, encoding="ascii")
     finally:
         pending_copy.unlink(missing_ok=True)
 
@@ -36,7 +54,7 @@ def main():
     if options.get("controls_read_only"):
         os.environ["PANEL_CONTROL_READ_ONLY"] = "1"
     data = Path("/data")
-    import_migration(data)
+    import_migration(data, options.get("controls_read_only", False))
     panel = Portable(data)
     ingress = create_server(
         lambda environ, start: panel.handle(environ, start, True),
