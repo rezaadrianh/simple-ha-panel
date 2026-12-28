@@ -1,0 +1,196 @@
+<!doctype html>
+<html data-ingress="0"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Simple HA Panel Setup</title>
+<style>
+body{background:#102a23;color:#e8fff3;font:16px Arial,sans-serif;margin:16px;max-width:850px}
+input,select,textarea,button{font:inherit;padding:10px;margin:5px 0;border:1px solid #638d7e;border-radius:8px;max-width:100%;box-sizing:border-box}
+input,select,textarea{background:#e7f4ee;color:#102a23}button{background:#a3e5c4;color:#102a23;cursor:pointer}
+label{display:block;margin-top:10px}section{background:#25483b;padding:15px;margin:12px 0;border-radius:12px}
+textarea{width:100%;min-height:180px}#message{white-space:pre-wrap}
+</style></head><body>
+<h1>Simple HA Panel Setup</h1>
+<section id="admin-login" hidden><label>Panel admin password <input id="admin-password" type="password" autocomplete="current-password"></label>
+<button id="admin-login-button">Unlock setup</button></section>
+<section><h2>Home Assistant</h2>
+<label>URL <input id="url" placeholder="http://homeassistant.local:8123"></label>
+<label>Long-lived access token <input id="token" type="password" autocomplete="off" placeholder="Leave blank only for the saved address"></label>
+<button id="discover">Connect and list entities</button></section>
+<section><h2>Dashboard devices</h2>
+<label>Entity <select id="entity"></select></label>
+<label>Tile type <select id="kind"><option>light</option><option>switch</option><option>automation</option><option>sensor</option><option>scene</option><option>scenes</option><option>media</option><option>pc</option><option>wake</option><option>outlet</option></select></label>
+<label>Display name <input id="name"></label>
+<label>Group <input id="group" value="Devices"></label>
+<label id="feedback-row" hidden>Power feedback sensor <select id="feedback"></select></label>
+<div id="guided-actions"></div>
+<button id="add">Add tile</button>
+<p>For power controls, enter independent feedback and explicit actions. Verify scripts and scenes in Home Assistant before enabling them.</p>
+<label>Dashboard preview and order</label><div id="preview"></div>
+<details><summary>Advanced tile JSON</summary><label>Tiles in display order</label>
+<textarea id="tiles">[]</textarea></details>
+<button id="export">Export tile mapping</button>
+<label>Import tile mapping <input id="import" type="file" accept=".json,application/json"></label>
+<label>Optional camera entity <input id="camera" placeholder="camera.example"></label>
+<button id="save">Validate and save</button></section>
+<p id="message" role="status"></p><a href="../demo/" style="color:#a3e5c4">Open simulated demo</a> · <a href="../" style="color:#a3e5c4">Open dashboard</a>
+<script>
+var byId=function(id){return document.getElementById(id)}, entities=[], services=[], mediaActions={};
+var ingress=document.documentElement.getAttribute("data-ingress")==="1", adminAuth="";
+var scriptActions=["script.turn_on","scene.turn_on"];
+var guided={
+ pc:{wake:["switch.turn_on","button.press"].concat(scriptActions),
+     shutdown:["switch.turn_off","button.press"].concat(scriptActions)},
+ wake:{wake:["switch.turn_on","button.press"].concat(scriptActions)},
+ scenes:{on:scriptActions,off:scriptActions}
+};
+function option(list,value,label){
+ var entry=document.createElement("option");
+ entry.value=value;entry.textContent=label;list.appendChild(entry);
+}
+function power(kind){return ["pc","wake","outlet"].indexOf(kind)>=0}
+function renderBindings(){
+ var kind=byId("kind").value, feedback=byId("feedback"), box=byId("guided-actions");
+ byId("feedback-row").hidden=!power(kind);
+ feedback.textContent="";
+ option(feedback,"","Choose a sensor");
+ if(power(kind))entities.forEach(function(item){
+  if(item.entity.indexOf("binary_sensor.")===0 || (kind==="wake" && item.entity.indexOf("sensor.")===0)){
+   option(feedback,item.entity,item.name+" ("+item.entity+")");
+  }
+ });
+ box.textContent="";
+ Object.keys(guided[kind]||{}).forEach(function(action){
+  var row=document.createElement("label"), list=document.createElement("select");
+  row.textContent=action==="wake"?"Wake ":action==="shutdown"?"Shutdown ":action==="on"?"On scene or script ":"Off scene or script ";
+  list.id="binding-"+action;row.appendChild(list);box.appendChild(row);
+  option(list,"","Choose a target and service");
+  guided[kind][action].forEach(function(service){
+   if(services.indexOf(service)<0)return;
+   var domain=service.split(".")[0]+".";
+   entities.forEach(function(item){
+    if(item.entity.indexOf(domain)===0){
+     option(list,JSON.stringify({entity:item.entity,service:service}),item.name+" ("+item.entity+") · "+service);
+    }
+   });
+  });
+ });
+}
+byId("kind").onchange=renderBindings;
+renderBindings();
+function auth(x){if(ingress && adminAuth)x.setRequestHeader("X-Panel-Admin",adminAuth)}
+function loadConfig(){
+ var x=new XMLHttpRequest();x.open("GET","config",true);auth(x);
+ x.onload=function(){if(x.status===200){var c=JSON.parse(x.responseText);byId("url").value=c.url||"";byId("camera").value=c.camera||"";setTiles(c.tiles||[]);if(ingress)byId("admin-login").hidden=true;message("Setup ready.")}else message("Admin sign-in failed.")};
+ x.onerror=function(){message("Connection failed")};x.send();
+}
+function setTiles(tiles){
+ byId("tiles").value=JSON.stringify(tiles,null,2);renderPreview();
+}
+function renderPreview(){
+ var box=byId("preview"), tiles;
+ box.textContent="";
+ try{tiles=JSON.parse(byId("tiles").value);if(!Array.isArray(tiles))throw Error("Expected a tile list.");}
+ catch(e){box.textContent=e.message;return}
+ tiles.forEach(function(t,i){
+  if(!t || typeof t!=="object")return;
+  var row=document.createElement("div"), label=document.createElement("span");
+  label.textContent=(i+1)+". "+(t.name||t.id)+" · "+t.kind+" ";row.appendChild(label);
+  function button(text,fn){var b=document.createElement("button");b.type="button";b.textContent=text;b.onclick=fn;row.appendChild(b)}
+  function update(){setTiles(tiles)}
+  button("↑",function(){if(i>0){var x=tiles[i-1];tiles[i-1]=t;tiles[i]=x;update()}});
+  button("↓",function(){if(i+1<tiles.length){var x=tiles[i+1];tiles[i+1]=t;tiles[i]=x;update()}});
+  button("Rename",function(){var name=window.prompt("Display name",t.name);if(name && name.trim()){t.name=name.trim();update()}});
+  button("Remove",function(){tiles.splice(i,1);update()});
+  if(["pc","wake","sensor"].indexOf(t.kind)>=0){
+   var role=document.createElement("select");
+   role.setAttribute("aria-label","Header status for "+t.name);
+   option(role,"","Auto header");option(role,"computer","Computer status");
+   option(role,"server","Server status");option(role,"none","Hide header status");
+   role.value=t.status_role||"";
+   role.onchange=function(){
+    if(role.value)t.status_role=role.value;else delete t.status_role;
+    update();
+   };
+   row.appendChild(role);
+  }
+  box.appendChild(row);
+ });
+ if(!tiles.length)box.textContent="No tiles yet.";
+}
+byId("tiles").oninput=renderPreview;
+function message(s){byId("message").textContent=s}
+function post(path,data,done){
+ var x=new XMLHttpRequest();x.open("POST",path,true);x.setRequestHeader("Content-Type","application/json");x.setRequestHeader("X-Panel-Request","1");auth(x);
+ x.onload=function(){try{var r=JSON.parse(x.responseText);if(x.status!==200)throw Error(r.error||"Request failed");done(r)}catch(e){message(e.message)}};
+ x.onerror=function(){message("Connection failed")};x.send(JSON.stringify(data));
+}
+function connection(){return {url:byId("url").value,token:byId("token").value}}
+byId("discover").onclick=function(){post("discover",connection(),function(r){
+ entities=r.states;services=r.services;mediaActions=r.media_actions||{};var list=byId("entity");list.textContent="";
+ entities.forEach(function(e){var o=document.createElement("option");o.value=e.entity;o.textContent=e.name+" ("+e.entity+")";list.appendChild(o)});
+ renderBindings();
+ message("Connected. Select an entity and tile type.");
+})};
+byId("entity").onchange=function(){var e=entities.filter(function(x){return x.entity===byId("entity").value})[0];if(e)byId("name").value=e.name};
+byId("add").onclick=function(){try{
+ var tiles=JSON.parse(byId("tiles").value), entity=byId("entity").value, kind=byId("kind").value;
+ if(!entity)throw Error("Connect first.");
+ var selected=entities.filter(function(e){return e.entity===entity})[0];
+ var tile={id:entity.replace(/\./g,"_"),name:byId("name").value||(guided[kind]?"":entity),group:byId("group").value,kind:kind,actions:{}};
+ if(kind==="media" && !tiles.some(function(t){return t.id==="tv"}))tile.id="tv";
+ if(kind==="sensor")tile.entity=entity;
+ else if(["light","switch","automation"].indexOf(kind)>=0){
+  tile.actions={on:{entity:entity,service:kind+".turn_on"},off:{entity:entity,service:kind+".turn_off"}};
+  if(kind==="light" && selected.brightness)tile.brightness=true;
+ } else if(kind==="media"){
+  if(entity.split(".")[0]!=="media_player")throw Error("Select a media player.");
+  Object.keys(mediaActions).forEach(function(k){
+   var spec=mediaActions[k], service="media_player."+spec[0];
+   if(services.indexOf(service)<0 || !(selected.features & spec[1]))return;
+   if(k==="source" && !selected.source_list || k==="mute" && !selected.muted)return;
+   tile.actions[k]={entity:entity,service:service};
+  });
+  if(!Object.keys(tile.actions).length)throw Error("No supported media actions were discovered.");
+ } else if(kind==="outlet"){
+  tile.feedback=byId("feedback").value;
+  tile.actions={on:{entity:entity,service:"switch.turn_on"},off:{entity:entity,service:"switch.turn_off"}};
+ } else if(kind==="scene"){
+  tile.actions={run:{entity:entity,service:entity.split(".")[0]+".turn_on"}};
+ } else if(guided[kind]){
+  Object.keys(guided[kind]).forEach(function(action){
+   var value=byId("binding-"+action).value;
+   if(!value)throw Error("Choose a target and service for "+action+".");
+   tile.actions[action]=JSON.parse(value);
+  });
+  var target=tile.actions.wake||(tile.actions.on);
+  var targetEntity=entities.filter(function(item){return item.entity===target.entity})[0];
+  if(!tile.name)tile.name=targetEntity.name;
+  tile.id=kind+"_"+target.entity.replace(/\./g,"_");
+  if(tile.id.length>64)throw Error("The generated tile ID is too long. Use Advanced tile JSON.");
+ }
+ if(power(kind)){
+  tile.feedback=byId("feedback").value;
+  if(!tile.feedback)throw Error("Choose an independent power feedback sensor.");
+ }
+ if(tiles.some(function(t){return t.id===tile.id}))throw Error("Tile already exists.");
+ tiles.push(tile);setTiles(tiles);message("Tile added.");
+ }catch(e){message(e.message)}};
+byId("save").onclick=function(){try{var c=connection();c.tiles=JSON.parse(byId("tiles").value);c.camera=byId("camera").value;
+ post("save",c,function(){byId("token").value="";message("Saved. Open the dashboard.")})}catch(e){message(e.message)}};
+byId("export").onclick=function(){try{
+ var data=JSON.stringify(JSON.parse(byId("tiles").value),null,2);
+ var a=document.createElement("a");a.href=URL.createObjectURL(new Blob([data],{type:"application/json"}));
+ a.download="panel-tiles.json";a.click();URL.revokeObjectURL(a.href);
+}catch(e){message(e.message)}};
+byId("import").onchange=function(){var f=this.files[0];if(!f)return;var r=new FileReader();
+ r.onload=function(){try{var data=JSON.parse(r.result);if(!Array.isArray(data))throw Error("Expected a tile list.");
+ setTiles(data);message("Imported. Review before saving.")}catch(e){message(e.message)}};
+ r.readAsText(f);
+};
+if(ingress){
+ byId("admin-login").hidden=false;
+ byId("admin-login-button").onclick=function(){
+  try{adminAuth=byId("admin-password").value;byId("admin-password").value="";loadConfig()}
+  catch(e){message("Enter the ASCII admin password.")}
+ };
+}else loadConfig();
+</script></body></html>
