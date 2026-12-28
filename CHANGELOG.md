@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.4 preview
+
+- Added startup import of private configuration and a consistent SQLite ledger snapshot for migration.
+
 ## 1.0.3 preview
 
 - Documented installation and updates from the Home Assistant app repository.

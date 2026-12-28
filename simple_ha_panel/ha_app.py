@@ -3,18 +3,41 @@ import json
 import os
 from pathlib import Path
 import signal
+import sqlite3
 import subprocess
 import threading
 
 from waitress import create_server
-from portable import Portable
+from portable import Portable, write_private
+
+
+def import_migration(data):
+    source = Path("/config/migration")
+    config, database = source / "config.json", source / "power.sqlite3"
+    destination = data / "config.json"
+    if destination.exists() or not config.is_file():
+        return
+    pending_copy = data / "power.sqlite3.incoming"
+    try:
+        with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as original:
+            if original.execute("PRAGMA quick_check").fetchone() != ("ok",):
+                raise ValueError("Invalid migration ledger.")
+            with sqlite3.connect(pending_copy) as copy:
+                original.backup(copy)
+        pending_copy.chmod(0o600)
+        pending_copy.replace(data / "power.sqlite3")
+        write_private(destination, json.loads(config.read_text(encoding="utf-8")))
+    finally:
+        pending_copy.unlink(missing_ok=True)
 
 
 def main():
     options = json.loads(Path("/data/options.json").read_text(encoding="utf-8"))
     if options.get("controls_read_only"):
         os.environ["PANEL_CONTROL_READ_ONLY"] = "1"
-    panel = Portable("/data")
+    data = Path("/data")
+    import_migration(data)
+    panel = Portable(data)
     ingress = create_server(
         lambda environ, start: panel.handle(environ, start, True),
         host="0.0.0.0", port=8099, threads=4,
