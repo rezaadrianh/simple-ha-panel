@@ -467,7 +467,7 @@ fixtures[4]={id:"weather",name:"Home",group:"Home",kind:"weather",state:"partlyc
 fixtures[0].kind="light";fixtures[0].state="on";
 fixtures[0].controls=[{id:"cap_rgb",label:"Color",type:"color",value:"#fab123",enabled:true}];
 localStorage.setItem("home-panel-settings-v1",JSON.stringify({tileSize:100,tiles:{t0:{
-  swatchSize:24,presentation:{on:{mode:"icon",icon:"│",iconSize:32},off:{mode:"icon",icon:"○",iconSize:24}}
+  icon:"⏻",swatchSize:24,presentation:{on:{mode:"icon",icon:"⏻",iconSize:32},off:{mode:"icon",icon:"○",iconSize:24}}
 }}}));
 </script><script>\n(function""", 1)
     weather = weather.replace("</body>", """<script>
@@ -481,7 +481,11 @@ setTimeout(function () {
     check(card.querySelector(".state").textContent==="Partly cloudy" &&
       card.querySelector(".weather-temp").textContent==="30.6 °C","compact current weather");
     check(forecast.hidden && window.forecastReads===0,"no forecast when compact");
-    check(light.querySelector(".action-icon").style.fontSize==="32px","saved icon size");
+    var powerIcon=light.querySelector(".action-icon.power-symbol");
+    check(powerIcon && powerIcon.style.fontSize==="32px" && powerIcon.offsetWidth===32 &&
+      powerIcon.textContent==="" && getComputedStyle(powerIcon,":after").content!=="none",
+      "standard power icon renders without a glyph and keeps saved size");
+    check(!!light.querySelector(".tile-icon.power-symbol"),"saved tile icon uses the same shape");
     light.querySelector(".tile-disclosure").click();window.__panelTest.layout();
     check(light.querySelector(".lamp-swatch-fill").offsetWidth===24 &&
       light.querySelector(".lamp-swatch").offsetWidth>=44,"saved swatch size and touch area");

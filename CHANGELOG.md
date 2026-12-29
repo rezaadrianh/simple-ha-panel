@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.4
+
+- Added a font-independent standard power icon and a preview in icon settings.
+
 ## 1.1.3
 
 - Replaced the PC online lock on protected outlet Off with an explicit force-off confirmation.
