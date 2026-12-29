@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.2
+
+- Added LAN HTTPS readiness in the setup wizard and kept pairing disabled until the port is active.
+- Added links to the LAN dashboard and pairing page using the configured port.
+
 ## 1.1.1
 
 - Added a compact weather tile with up to five daily forecasts when the tile is widened.

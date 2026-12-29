@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.2
+
+- Improved optional LAN HTTPS setup and pairing links, including a clear restart prompt after port changes.
+
 ## 1.1.1
 
 - Added a compact weather tile with up to five daily forecasts when widened.

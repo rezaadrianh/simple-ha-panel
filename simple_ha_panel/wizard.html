@@ -55,8 +55,9 @@ button:disabled{opacity:.55}a{color:#a6edc6}p{line-height:1.4}.small{font-size:1
 <p id="lan-status" role="status"></p>
 <p class="small">Certificate files go in /ssl/simple-ha-panel/server.crt and server.key. Restart the app after saving the port. You can also set the port under the app's Configuration → Network.</p>
 <label>LAN hostname or IP<input id="host" placeholder="homeassistant.local" autocapitalize="off"></label>
-<button id="pair">Generate one-time setup code</button><p id="pair-result"></p>
-<p class="small">Open the displayed HTTPS address on the old device, choose pairing, and enter the code. Codes expire in five minutes.</p>
+<button id="pair" disabled>Generate one-time setup code</button><p id="pair-result"></p>
+<p class="small">If setup is already complete, open the LAN dashboard and sign in with your panel account. Use a pairing code only to enter setup on the old device. Codes expire in five minutes.</p>
+<p id="lan-link"></p>
 </section>
 </main><script>
 (function(){
@@ -185,16 +186,38 @@ el("save").onclick=function(){if(saving)return;var revision=editRevision,c=conne
 el("finish").onclick=function(){request("finish",{},function(){window.location.href="../";},
  function(error){statusAt("save-status",error);});};
 el("enable").onclick=function(){request("port",{port:Number(el("port").value)},function(){
- statusAt("lan-status","Port settings saved. Restart this app in Home Assistant before opening the LAN address.");
+ lanReady=false;updateLanLink();
+ statusAt("lan-status","Port saved. On the app page, select Restart. Reopen this wizard once the app starts to verify LAN HTTPS and use pairing.");
  },function(error){statusAt("lan-status",error);});};
-el("pair").onclick=function(){request("pair-code",{},function(r){
- var host=el("host").value.trim().replace(/^https?:\/\//i,"").replace(/\/$/,""), box=el("pair-result");clear(box);
- if(/^[a-zA-Z0-9.\-]+$/.test(host))text(box,"Open https://"+host+":"+el("port").value+"/pair");
- else text(box,"Open your configured HTTPS address followed by /pair.");
- text(box," · Code: "+r.code+" (5 minutes)");});};
+var lanReady=false, activeLanPort=18443;
+function lanOrigin(port){
+ var input=el("host").value.trim().replace(/^https?:\/\//i,"").replace(/\/(?:pair|login)?\/?$/i,"");
+ var match=/^(\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::[0-9]+)?$/i.exec(input);
+ return match?"https://"+match[1]+":"+port:"";
+}
+function lanLink(box,url,label){
+ var link=document.createElement("a"); link.href=url; text(link,label); box.appendChild(link);
+}
+function updateLanLink(){
+ var box=el("lan-link"), origin=lanOrigin(activeLanPort);
+ clear(box);clear(el("pair-result"));el("pair").disabled=!lanReady || !origin;
+ if(lanReady && origin)lanLink(box,origin+"/","Open LAN dashboard");
+}
+el("host").oninput=el("host").onchange=updateLanLink;
+el("pair").onclick=function(){
+ if(!lanReady || !lanOrigin(activeLanPort))return;
+ request("pair-code",{},function(r){
+ var box=el("pair-result"), origin=lanOrigin(r.lan_port);clear(box);
+ if(!origin)return;
+ lanLink(box,origin+"/pair","Open pairing page");text(box," · Code: "+r.code+" (5 minutes)");
+ },function(error){if(error)statusAt("pair-result",error);});};
 request("status",{},function(r){el("username").value=r.username||"";el("url").value=r.url||"";
  tiles=r.tiles||[];savedCamera=r.camera||"";if(savedCamera){opt(el("camera"),savedCamera,savedCamera);el("camera").value=savedCamera;}
  renderSelected();if(tiles.length)el("dashboard-link").style.display="inline";if(r.haos){el("lan").style.display="block";el("port").value=r.lan_port;
+ lanReady=r.lan_ready===true;activeLanPort=r.lan_port;el("host").value=window.location.hostname||"";
+ updateLanLink();
+ statusAt("lan-status",lanReady?"LAN HTTPS is ready.":(r.lan_enabled?
+   "LAN HTTPS is not ready. Check the certificate and port in Configuration, then restart this app.":"LAN HTTPS is off. Save a LAN port, then restart this app."));
  el("cert").innerHTML=r.cert_ready?"Certificate files found. Verify trust and hostname on the device.":"Certificate files not found. Install a trusted certificate before enabling LAN HTTPS.";}
 });
 }());

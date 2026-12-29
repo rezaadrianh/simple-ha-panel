@@ -149,6 +149,20 @@ class WizardTests(unittest.TestCase):
         self.assertEqual(self.call("/auth/login", {"username": "owner", "password": "bad"})[0], 401)
         self.assertEqual(self.fixture.service_payloads, [])
 
+    @patch.dict(os.environ, {"SUPERVISOR_TOKEN": "fixture-only"})
+    def test_lan_pairing_requires_applied_listener_and_reports_active_port(self):
+        info = {"options":{"lan_https":True}, "network":{"18443/tcp":24443}}
+        with patch.object(self.app.supervisor, "request", return_value=info):
+            self.assertEqual(self.call("/pair")[0], 200)
+            self.assertEqual(self.call("/wizard/api/pair-code", {}, ingress=True)[0], 409)
+            self.app.lan_listener_ready = True
+            status, _, body = self.call("/wizard/api/pair-code", {}, ingress=True)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)["lan_port"], 24443)
+            self.app.lan_restart_required = True
+            self.assertEqual(self.call("/wizard/api/pair-code", {}, ingress=True)[0], 409)
+            self.assertFalse(json.loads(self.call("/wizard/api/status", {}, ingress=True)[2])["lan_ready"])
+
     def test_csrf_rate_limit_and_legacy_install(self):
         self.assertEqual(self.call("/wizard/api/status", {}, ingress=True,
                                    extra={"HTTP_X_PANEL_REQUEST": ""})[0], 403)

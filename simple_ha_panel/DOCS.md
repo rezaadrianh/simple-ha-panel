@@ -12,7 +12,7 @@ Ingress works without publishing a network port. For an older device that cannot
 
 Enable `lan_https` in **Configuration** and map container port 18443 under **Network** to an available host port. Restart the app. Open `https://HOST:PORT/` on your device and sign in with the panel account created in the wizard. If another installation already uses 18443, use a different host port.
 
-To finish setup on an older browser, open the wizard through Ingress on a current browser, then use **Optional LAN access → Generate one-time setup code**. Open the shown `/pair` address and enter the code within five minutes. The device needs to trust the certificate. Keep the HTTPS port on your private network.
+To finish setup on an older browser, reopen the wizard through Ingress after the restart. Wait for **LAN HTTPS is ready**, enter the hostname or IP covered by your certificate, and choose **Generate one-time setup code**. Open the pairing link on the old device and enter the code within five minutes. If setup is already complete, use **Open LAN dashboard** and sign in to the existing panel account. The device needs to trust the certificate. Keep the HTTPS port on your private network.
 
 ## Device actions
 

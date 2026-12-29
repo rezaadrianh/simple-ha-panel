@@ -4,13 +4,26 @@ import hashlib
 import os
 from pathlib import Path
 import signal
+import socket
 import sqlite3
 import subprocess
 import threading
+import time
 
 from waitress import create_server
 from portable import Portable, write_private
 from wizard_app import WizardApp
+
+
+def proxy_listening(process, timeout=2):
+    deadline = time.monotonic() + timeout
+    while process.poll() is None and time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", 18443), timeout=0.2):
+                return True
+        except OSError:
+            time.sleep(0.05)
+    return False
 
 
 def import_migration(data, read_only):
@@ -77,6 +90,9 @@ def main():
                 )
                 threading.Thread(target=lan.run, daemon=True).start()
                 proxy = subprocess.Popen(["nginx", "-c", "/app/panel-nginx.conf", "-g", "daemon off;"])
+                panel.lan_listener_ready = proxy_listening(proxy)
+                if not panel.lan_listener_ready:
+                    print("LAN HTTPS proxy did not start listening. Ingress remains active.", flush=True)
 
         def stop(_signal, _frame):
             raise SystemExit(0)

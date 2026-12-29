@@ -69,7 +69,17 @@ class WizardApp:
         self.lock = threading.RLock()
         self.sessions = {}
         self.pair = None
+        self.lan_listener_ready = False
+        self.lan_restart_required = False
         self.attempts = defaultdict(deque)
+
+    def lan_status(self):
+        info = self.supervisor.request("/addons/self/info")
+        port = (info.get("network") or {}).get("18443/tcp")
+        enabled = bool((info.get("options") or {}).get("lan_https"))
+        mapped = type(port) is int and 1024 <= port <= 65535
+        return {"lan_port":port if mapped else 18443, "lan_enabled":enabled,
+                "lan_ready":enabled and mapped and self.lan_listener_ready and not self.lan_restart_required}
 
     @staticmethod
     def ingress_ok(env):
@@ -220,15 +230,13 @@ class WizardApp:
             config = json.loads(self.panel.config.read_text(encoding="utf-8")) if self.panel.config.exists() else {}
             account = json.loads(self.account.read_text(encoding="utf-8")) if self.account.exists() else {}
             cert = Path("/ssl/simple-ha-panel")
-            port, enabled = 18443, False
+            lan = {"lan_port":18443, "lan_enabled":False, "lan_ready":False}
             if os.environ.get("SUPERVISOR_TOKEN") and ingress:
-                info = self.supervisor.request("/addons/self/info")
-                port = (info.get("network") or {}).get("18443/tcp") or port
-                enabled = bool((info.get("options") or {}).get("lan_https"))
+                lan = self.lan_status()
             return reply("200 OK", {"username": account.get("username", ""), "url": config.get("url", ""),
                 "tiles": [clean_tile(t) for t in config.get("tiles", [])], "camera": config.get("camera", ""),
                 "haos": bool(os.environ.get("SUPERVISOR_TOKEN")),
-                "lan_port": port, "lan_enabled": enabled,
+                **lan,
                 "cert_ready": (cert / "server.crt").is_file() and (cert / "server.key").is_file()})
         if action == "account":
             user, password = data.get("username"), data.get("password")
@@ -242,10 +250,13 @@ class WizardApp:
         if action == "pair-code":
             if not ingress:
                 return reply("403 Forbidden", {"error": "Open setup in Home Assistant to create a pairing code."})
+            lan = self.lan_status() if os.environ.get("SUPERVISOR_TOKEN") else {"lan_ready":True,"lan_port":18443}
+            if not lan["lan_ready"]:
+                return reply("409 Conflict", {"error": "LAN HTTPS is not ready. Save the LAN port, restart the app, then open the wizard again."})
             code = secrets.token_urlsafe(16)
             with self.lock:
                 self.pair = (code, time.monotonic() + 300)
-            return reply("200 OK", {"code": code, "expires_seconds": 300})
+            return reply("200 OK", {"code": code, "expires_seconds": 300, "lan_port":lan["lan_port"]})
         if action == "finish":
             if not self.panel.config.exists():
                 raise ValueError("Save the dashboard first.")
@@ -266,6 +277,9 @@ class WizardApp:
                 self.supervisor.configure_port(data.get("port"))
             except (OSError, ValueError):
                 return reply("400 Bad Request", {"error": "Could not save the port. Choose an unused port or set LAN HTTPS and the port under the app's Configuration tab."})
+            with self.lock:
+                self.lan_restart_required = True
+                self.pair = None
             return reply("200 OK", {"saved": True, "restart_required": True})
         if action in ("catalog", "dashboards", "views", "registry"):
             source = self.source(data)

@@ -307,7 +307,8 @@ window.XMLHttpRequest=function(){
  this.abort=function(){};
  this.send=function(body){
   var data=JSON.parse(body), result={}, delay=0;
-  if(path==="api/status")result={username:"test",url:"http://initial",tiles:[],camera:"camera.old",haos:false};
+  if(path==="api/status")result={username:"test",url:"http://initial",tiles:[],camera:"camera.old",
+    haos:true,lan_enabled:true,lan_ready:true,lan_port:24443,cert_ready:true};
   else if(path==="api/catalog"){
    var name=data.url==="http://old"?"Old":"New";delay=name==="Old"?100:5;
    result={tiles:[{id:name.toLowerCase(),name:name,group:"Devices",kind:"switch",
@@ -316,6 +317,7 @@ window.XMLHttpRequest=function(){
   } else if(path==="api/registry")result={registry:{"switch.new":{area:"Room",device:"Device"}}};
   else if(path==="api/dashboards")result={dashboards:[{path:"lovelace",title:"Overview"}]};
   else if(path==="api/views")result={views:[]};
+  else if(path==="api/pair-code")result={code:"MOCK-only",lan_port:24443};
   else if(path==="api/save"){window.wizardSaves.push(data);result={saved:true};delay=40;}
   else throw Error("Unexpected mock request "+path);
   setTimeout(function(){x.status=200;x.responseText=JSON.stringify(result);x.readyState=4;
@@ -413,7 +415,14 @@ setTimeout(function(){
      check(window.wizardSaves.length===1 && window.wizardSaves[0].camera==="","one save snapshot");
      check(document.getElementById("finish").style.display!=="none","save feedback");
      check(window.wizardErrors.length===0,"no console errors");
-     output.textContent="PASS";
+     var host=document.getElementById("host"), pair=document.getElementById("pair");
+     host.value="https://panel.example:12345/pair";host.dispatchEvent(new Event("input"));
+     check(!pair.disabled && document.querySelector("#lan-link a").href==="https://panel.example:24443/","active LAN port in dashboard link");
+     pair.click();
+     later(function(){
+       check(document.querySelector("#pair-result a").href==="https://panel.example:24443/pair","active LAN port in pairing link");
+       output.textContent="PASS";
+     });
     });
    });
   });
