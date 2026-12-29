@@ -16,7 +16,7 @@ To finish setup on an older browser, reopen the wizard through Ingress after the
 
 ## Device actions
 
-The dashboard uses the services and capabilities reported by Home Assistant. Keep **Read only** enabled in app configuration if you only want to display states. For a powered computer, map the wake and shutdown actions explicitly. When configuring a protected outlet, select independent computer feedback. The panel blocks outlet power-off while that computer is online or its state cannot be verified.
+The dashboard uses the services and capabilities reported by Home Assistant. Keep **Read only** enabled in app configuration if you only want to display states. Map wake and graceful shutdown explicitly. A protected outlet uses a confirmation before cutting power. The computer feedback is shown as a warning if the computer is online or its state is unverified. You can confirm Off in either case, and it sends the mapped outlet action immediately.
 
 ## Updates and backup
 

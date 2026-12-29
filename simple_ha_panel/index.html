@@ -1606,7 +1606,11 @@ html.standby-active, html.standby-active body { background: #000; }
     var needsConfirmation = power || tile.kind === "button" || !!(control && control.confirm);
     if (needsConfirmation && action !== "reconcile") {
       var message = action === "shutdown" ? "Shut down " + tile.name + "?" :
-        action === "off" ? "Turn off " + tile.name + "? This can interrupt power to the connected computer." :
+        action === "off" && tile.kind === "outlet" ?
+          "Force power off " + tile.name + "? " +
+          (tile.reason === "PC is online" ? "The PC is online. " :
+           tile.reason === "Status unverified" ? "PC status could not be verified. " : "") +
+          "This cuts power immediately and can cause data loss." :
         actionLabel(tile, action) + " " + tile.name + "?";
       if (!window.confirm(message)) { paint(); return false; }
     }

@@ -151,16 +151,26 @@ class Ledger:
 
     def pending(self):
         with closing(sqlite3.connect(self.path)) as db, db:
-            return db.execute("SELECT id,tile,kind,feedback,expected,created,status FROM actions "
-                              "WHERE kind IN ('pc','wake','outlet') AND status='pending'").fetchall()
+            return self.pending_rows(db)
+
+    @staticmethod
+    def pending_rows(db):
+        return db.execute("SELECT id,tile,kind,feedback,expected,created,status FROM actions "
+                          "WHERE kind IN ('pc','wake','outlet') AND status='pending'").fetchall()
+
+    @staticmethod
+    def blocks(pending, tile, force_off=False):
+        if not force_off:
+            return bool(pending)
+        entity = tile["actions"]["off"]["entity"]
+        return any(row[1] == tile["id"] or (row[2] == "outlet" and row[3] == entity) for row in pending)
 
     def reserve(self, request_id, tile, feedback, expected):
         with closing(sqlite3.connect(self.path)) as db, db:
             try:
                 db.execute("BEGIN IMMEDIATE")
-                if tile["kind"] in POWER and db.execute(
-                    "SELECT 1 FROM actions WHERE kind IN ('pc','wake','outlet') AND status='pending' LIMIT 1"
-                ).fetchone():
+                force_off = tile["kind"] == "outlet" and expected == "off"
+                if tile["kind"] in POWER and self.blocks(self.pending_rows(db), tile, force_off):
                     return False
                 db.execute("INSERT INTO actions VALUES (?,?,?,?,?,?,?)",
                            (request_id, tile["id"], tile["kind"], feedback, expected, time.time(),
@@ -363,7 +373,8 @@ class LivePanel(Panel):
                 state = "ready" if entity in states and state != "unavailable" else "unknown"
             actions = [{"id": name, "label": name.replace("_", " ").title(),
                         "enabled": self.available(tile, name, states, services)
-                        and not (tile["kind"] in POWER and pending)}
+                        and not (tile["kind"] in POWER and self.ledger.blocks(
+                            pending, tile, tile["kind"] == "outlet" and name == "off"))}
                        for name in tile.get("actions", {})]
             brightness = None
             if tile.get("brightness") and self.available(tile, "on", states, services):
@@ -378,10 +389,7 @@ class LivePanel(Panel):
                     required = "on" if name == "shutdown" else "off"
                     action["enabled"] = action["enabled"] and state == required
                 if tile["kind"] == "outlet":
-                    feedback = self.reported_state(states.get(tile.get("feedback"), {}), self.max_report_age)
                     action["enabled"] = action["enabled"] and state == ("on" if name == "off" else "off")
-                    if name == "off":
-                        action["enabled"] = action["enabled"] and feedback == "off"
                 if tile["kind"] == "media" and name == "source" and action["enabled"]:
                     action["sources"] = states.get(entity, {}).get("attributes", {}).get("source_list", [])
             own_pending = any(row[1] == tile["id"] for row in pending)
@@ -391,7 +399,7 @@ class LivePanel(Panel):
             reason = ""
             if tile["kind"] in POWER:
                 feedback = self.reported_state(states.get(tile.get("feedback"), {}), self.max_report_age)
-                if pending:
+                if own_pending or (pending and tile["kind"] != "outlet"):
                     reason = "Power pending"
                 elif feedback == "unknown" and (tile["kind"] != "outlet" or state == "on"):
                     reason = "Status unverified"
@@ -504,22 +512,17 @@ class LivePanel(Panel):
                 expected = None
                 if tile["kind"] in POWER:
                     self.reconcile()
-                    if self.ledger.pending():
+                    force_off = tile["kind"] == "outlet" and name == "off"
+                    if self.ledger.blocks(self.ledger.pending(), tile, force_off):
                         return "409 Conflict", {"error": "A power action is still pending."}
-                    current = self.feedback_state(feedback)
                     if tile["kind"] == "outlet":
-                        if name == "off":
-                            if current != "off" or item["state"] != "on":
-                                return "409 Conflict", {"error": "Computer is online or unverified."}
-                            time.sleep(2)
-                            if self.read(binding["entity"])["state"] != "on" or self.feedback_state(feedback) != "off":
-                                return "409 Conflict", {"error": "Power safety check failed."}
-                        elif item["state"] != "off":
-                            return "409 Conflict", {"error": "Outlet is already on."}
+                        if item["state"] == name:
+                            return "409 Conflict", {"error": "Outlet is already " + name + "."}
                         # Outlet completion is verified from the outlet, never PC status.
                         feedback = binding["entity"]
                         expected = "off" if name == "off" else "on"
                     else:
+                        current = self.feedback_state(feedback)
                         required = "on" if name == "shutdown" else "off"
                         if current != required:
                             return "409 Conflict", {"error": "Computer state is unverified or changed."}

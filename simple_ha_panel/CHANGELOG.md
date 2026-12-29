@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.3
+
+- Protected outlet Off is available while the computer is online or its status is unknown. The panel warns about the immediate power cut and still requires confirmation.
+
 ## 1.1.2
 
 - Added LAN HTTPS readiness in the setup wizard and kept pairing disabled until the port is active.

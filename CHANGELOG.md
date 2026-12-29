@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.3
+
+- Replaced the PC online lock on protected outlet Off with an explicit force-off confirmation.
+
 ## 1.1.2
 
 - Improved optional LAN HTTPS setup and pairing links, including a clear restart prompt after port changes.

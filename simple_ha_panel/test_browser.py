@@ -502,8 +502,29 @@ setTimeout(function () {
   }catch(error){out.textContent="FAIL: "+error.message;}
 },150);
 </script></body>""")
+    power = source.replace("<script>\n(function", """<script>
+fixtures[0].kind="outlet";fixtures[0].state="on";fixtures[0].reason="PC is online";
+</script><script>\n(function""", 1)
+    power = power.replace("</body>", """<script>
+setTimeout(function () {
+  var out=document.createElement("pre");out.id="browser-test-result";document.body.appendChild(out);
+  var off=document.querySelectorAll(".tile.outlet .actions button")[1], dialogs=[];
+  window.confirm=function(value){dialogs.push(value);return dialogs.length>1;};
+  if(!off || off.disabled){out.textContent="FAIL: online outlet off disabled";return;}
+  off.click();
+  if(window.testPosts.length || !/PC is online/.test(dialogs[0])){
+    out.textContent="FAIL: cancellation or online warning";return;
+  }
+  off.click();
+  setTimeout(function(){
+    out.textContent=window.testPosts.length===1 && window.testPosts[0].action==="off" &&
+      window.testPosts[0].confirmation==="test" ? "PASS" : "FAIL: expected one confirmed Off";
+  },120);
+},150);
+</script></body>""")
     for name, content in (("dashboard", dashboard), ("layout and color", layout), ("tile resize", resize),
-                          ("saved tile sizes", saved), ("weather and icon sizing", weather), ("wizard", wizard)):
+                          ("saved tile sizes", saved), ("weather and icon sizing", weather),
+                          ("protected outlet confirmation", power), ("wizard", wizard)):
       with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         page = Path(tmp) / "test.html"
         page.write_text(content, encoding="utf-8")

@@ -161,23 +161,20 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(status, "200 OK")
         return result["confirmation"]
 
-    def test_outlet_requires_confirmation_and_two_offline_reads(self):
+    def test_outlet_off_available_online_but_requires_confirmation(self):
+        self.ha.states["binary_sensor.pc"]["state"] = "on"
+        outlet = next(tile for tile in self.panel.state()["tiles"] if tile["id"] == "outlet")
+        self.assertEqual(outlet["reason"], "PC is online")
+        self.assertTrue(next(a for a in outlet["actions"] if a["id"] == "off")["enabled"])
         self.assertEqual(self.action("outlet", "off"), "409 Conflict")
-        self.ha.sensor_reads = ["on"]
-        self.assertEqual(self.action("outlet", "off", confirmation=self.confirm("outlet", "off")), "409 Conflict")
-        self.ha.sensor_reads = ["off", "on"]
-        with patch("live_panel.time.sleep") as delay:
-            self.assertEqual(self.action("outlet", "off", confirmation=self.confirm("outlet", "off")), "409 Conflict")
-            delay.assert_called_once_with(2)
         self.assertEqual(self.ha.posts, [])
-        self.ha.states["binary_sensor.pc"]["state"] = "off"
-        with patch("live_panel.time.sleep"):
-            token = self.confirm("outlet", "off")
-            self.assertEqual(self.action("outlet", "off", confirmation=token), "200 OK")
-            self.assertEqual(self.action("outlet", "off", confirmation=token), "409 Conflict")
+        token = self.confirm("outlet", "off")
+        self.assertEqual(self.ha.posts, [])
+        self.assertEqual(self.action("outlet", "off", confirmation=token), "200 OK")
+        self.assertEqual(self.action("outlet", "off", confirmation=token), "409 Conflict")
         self.assertEqual(self.ha.posts, [("/api/services/switch/turn_off", {"entity_id": "switch.outlet"})])
 
-    def test_stale_and_pending_power_fail_closed(self):
+    def test_pending_pc_command_does_not_block_confirmed_outlet_off(self):
         self.ha.states["binary_sensor.pc"]["last_reported"] = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
         self.assertEqual(self.action("pc", "wake", confirmation=self.confirm("pc", "wake")), "409 Conflict")
         self.assertEqual(self.ha.posts, [])
@@ -186,10 +183,14 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(self.action("pc", "wake", confirmation=self.confirm("pc", "wake")), "502 Bad Gateway")
         restarted = LivePanel(self.ha, TILES, "test-password-123456", Ledger(self.path))
         self.assertEqual(len(restarted.ledger.pending()), 1)
+        self.ha.fail_post = False
         token = restarted.challenge({"id": "outlet", "action": "off"})[1]["confirmation"]
         self.assertEqual(restarted.action({"id": "outlet", "action": "off", "request_id": "b" * 16,
-                                           "confirmation": token})[0], "409 Conflict")
-        self.assertEqual(len(self.ha.posts), 1)
+                                           "confirmation": token})[0], "200 OK")
+        second = restarted.challenge({"id":"outlet", "action":"off"})[1]["confirmation"]
+        self.assertEqual(restarted.action({"id":"outlet", "action":"off", "request_id":"c" * 16,
+                                           "confirmation":second})[0], "409 Conflict")
+        self.assertEqual(len(self.ha.posts), 2)
 
     def test_live_feedback_overrides_stale_rest_for_power_guards(self):
         sensor = "binary_sensor.pc"
@@ -206,23 +207,26 @@ class LiveTests(unittest.TestCase):
             tiles = {tile["id"]: tile for tile in self.panel.state()["tiles"]}
             self.assertEqual(tiles["pc"]["state"], "on")
             self.assertTrue(next(a for a in tiles["pc"]["actions"] if a["id"] == "shutdown")["enabled"])
-            self.assertEqual(self.action("outlet", "off", confirmation=self.confirm("outlet", "off")), "409 Conflict")
             self.assertEqual(self.ha.posts, [])
             live["state"] = "off"
             self.assertEqual(self.action("pc", "wake", confirmation=self.confirm("pc", "wake")), "200 OK")
             self.assertEqual(self.action("outlet", "off", confirmation=self.confirm("outlet", "off"),
-                                         request_id="b"*16), "409 Conflict")
-            self.assertEqual(len(self.ha.posts), 1)
+                                         request_id="b"*16), "200 OK")
+            self.assertEqual(len(self.ha.posts), 2)
 
-    def test_live_feedback_failure_or_expiry_blocks_all_power(self):
+    def test_failed_pc_feedback_still_blocks_wake_but_not_outlet_off(self):
         for report in ({}, {"entity_id":"binary_sensor.pc", "state":"off", "last_reported":"invalid"},
                        self.ha.item("binary_sensor.pc", "unknown")):
             with patch.object(self.ha, "reported_state", return_value=report):
                 self.assertEqual(self.action("pc", "wake", confirmation=self.confirm("pc", "wake")), "409 Conflict")
-                self.assertEqual(self.action("outlet", "off", confirmation=self.confirm("outlet", "off")), "409 Conflict")
+                outlet = next(tile for tile in self.panel.state()["tiles"] if tile["id"] == "outlet")
+                self.assertTrue(next(a for a in outlet["actions"] if a["id"] == "off")["enabled"])
         with patch.object(self.ha, "reported_state", side_effect=URLError("offline")):
             self.assertEqual(self.action("pc", "wake", confirmation=self.confirm("pc", "wake")), "503 Service Unavailable")
         self.assertEqual(self.ha.posts, [])
+        with patch.object(self.ha, "reported_state", side_effect=URLError("offline")):
+            self.assertEqual(self.action("outlet", "off", confirmation=self.confirm("outlet", "off")), "200 OK")
+        self.assertEqual(len(self.ha.posts), 1)
 
     def test_shutdown_and_other_actions_use_exact_targets(self):
         self.ha.states["binary_sensor.pc"]["state"] = "on"
@@ -289,15 +293,16 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(self.panel.action({**payload, "source": "HDMI 1"})[0], "409 Conflict")
         self.assertEqual(len(self.ha.posts), 7)
 
-    def test_expired_confirmation_and_missing_feedback(self):
+    def test_expired_confirmation_still_blocks_with_missing_feedback(self):
         token = self.confirm("outlet", "off")
         tile, action, _ = self.panel.challenges[token]
         self.panel.challenges[token] = (tile, action, 0)
         self.assertEqual(self.action("outlet", "off", confirmation=token), "409 Conflict")
+        self.assertEqual(self.ha.posts, [])
         del self.ha.states["binary_sensor.pc"]["last_reported"]
         token = self.confirm("outlet", "off")
-        self.assertEqual(self.action("outlet", "off", confirmation=token), "503 Service Unavailable")
-        self.assertEqual(self.ha.posts, [])
+        self.assertEqual(self.action("outlet", "off", confirmation=token), "200 OK")
+        self.assertEqual(len(self.ha.posts), 1)
 
     def test_protected_outlet_cannot_be_reclassified_after_restart(self):
         disguised = [{"id": "other", "name": "Other", "group": "Room", "kind": "switch",
@@ -313,14 +318,9 @@ class LiveTests(unittest.TestCase):
         token = json.loads(raw)["confirmation"]
         payload = {"id": "outlet", "action": "off", "confirmation": token, "request_id": "d" * 16}
         self.ha.states["binary_sensor.pc"]["state"] = "on"
-        self.assertEqual(call(self.panel, "/api/action", payload, password)[0], 409)
         self.assertEqual(self.ha.posts, [])
-        self.ha.states["binary_sensor.pc"]["state"] = "off"
-        payload["confirmation"] = json.loads(call(self.panel, "/api/confirm",
-                                                   {"id": "outlet", "action": "off"}, password)[1])["confirmation"]
-        with patch("live_panel.time.sleep"):
-            self.assertEqual(call(self.panel, "/api/action", payload, password)[0], 200)
-            self.assertEqual(call(self.panel, "/api/action", payload, password)[0], 409)
+        self.assertEqual(call(self.panel, "/api/action", payload, password)[0], 200)
+        self.assertEqual(call(self.panel, "/api/action", payload, password)[0], 409)
         self.assertEqual(self.ha.posts, [("/api/services/switch/turn_off", {"entity_id": "switch.outlet"})])
 
     def test_live_factory_and_source_mapping(self):
@@ -366,11 +366,12 @@ class LiveTests(unittest.TestCase):
         clock = [100.0]
         self.panel.challenges[token] = ("outlet", "off", 105.0)
 
-        def slow_check(_):
+        def slow_check(*args, **kwargs):
             clock[0] = 106.0
+            return self.ha.states["switch.outlet"]
 
         with patch("live_panel.time.monotonic", side_effect=lambda: clock[0]), \
-             patch("live_panel.time.sleep", side_effect=slow_check):
+             patch.object(self.panel, "read", side_effect=slow_check):
             self.assertEqual(self.action("outlet", "off", confirmation=token), "409 Conflict")
         self.assertEqual(self.ha.posts, [])
 
