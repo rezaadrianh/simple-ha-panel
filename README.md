@@ -28,7 +28,7 @@ Earlier dashboard and standby screenshots using simulated devices.
 
 ## Resize and customize tiles
 
-Open **Settings → Edit Layout**. Drag the move handle into an empty part of the dashboard to leave space between tiles. Drop it onto another tile in the same section or use the arrows to change the order. Open the resize controls for **Auto place**, **Width**, and **Minimum height**. **Auto place** returns the tile to its configured section and lets the panel position it automatically. Tiles can span up to three columns when the display has room. **Done** saves the layout in your browser and **Cancel** discards the changes.
+Open **Settings → Edit Layout**. Select a tile to use the arrows or **Resize** in the toolbar. Drag the small handle into an empty area to place the tile at the preview, or onto a tile in the same section to change the order. A red outline means the tile cannot fit there. Drag the selected tile's corner handle to resize it, or open **Resize** for **Width**, **Minimum height**, and **Auto place**. **Auto place** returns the tile to its configured section and lets the panel position it automatically. Tiles can span up to three columns when the display has room. **Done** saves the layout in your browser and **Cancel** discards the changes.
 
 Under **Settings → Tiles and buttons → Customize**, use the arrows to reorder actions within each set of controls. Use **All buttons** to set a tile's button appearance to **Default**, **Custom label**, or **Icon only**. The selector shows **Custom** when the tile uses a mix. Individual button labels and icon choices are remembered when you switch styles.
 

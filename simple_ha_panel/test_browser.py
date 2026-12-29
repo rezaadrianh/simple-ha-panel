@@ -181,11 +181,11 @@ setTimeout(function(){
     });
     return 0.2126*channels[0]+0.7152*channels[1]+0.0722*channels[2];
   }
-  function legible(button) {
+  function legible(button, size) {
     var style=getComputedStyle(button), text=luminance(style.color), fill=luminance(style.backgroundColor);
     return style.opacity==="1" && style.backgroundColor.indexOf("rgb(")===0 &&
       (Math.max(text,fill)+0.05)/(Math.min(text,fill)+0.05)>=4.5 &&
-      button.offsetWidth>=44 && button.offsetHeight>=44;
+      button.offsetWidth>=size && button.offsetHeight>=size;
   }
   function edit(){byId("settings-open").click();byId("layout-open").click();}
   function mouse(target,type,event){target.dispatchEvent(new MouseEvent(type,{bubbles:true,button:0,
@@ -202,9 +202,9 @@ setTimeout(function(){
     var before=JSON.parse(localStorage.getItem("home-panel-settings-v1")||"{}");
     edit();
     check(!byId("layout-tools").hidden && first.querySelector(".actions button").disabled,"layout locks controls");
-    check(legible(byId("layout-cancel")) && legible(byId("layout-done")),"toolbar buttons have readable contrast");
-    check([].every.call(first.querySelectorAll(".tile-move button"),legible),"move buttons are legible, including disabled arrows");
-    check(parseFloat(getComputedStyle(first.querySelector(".drag-handle")).fontSize)>=16,"move glyphs are large enough");
+    check(legible(byId("layout-cancel"),32) && legible(byId("layout-done"),32),"toolbar buttons have readable contrast");
+    check(legible(byId("layout-earlier"),32) && legible(byId("layout-later"),32),"disabled arrows are legible");
+    check(legible(first.querySelector(".drag-handle"),27),"compact drag handle is legible");
     var handle=first.querySelector(".drag-handle"), source=handle.getBoundingClientRect(), target=second.getBoundingClientRect();
     mouse(handle,"mousedown",source);
     mouse(document,"mousemove",target);
@@ -218,7 +218,7 @@ setTimeout(function(){
       check(JSON.stringify(JSON.parse(localStorage.getItem("home-panel-settings-v1")||"{}"))===JSON.stringify(before),
         "Cancel leaves preferences intact");
       edit();
-      first.querySelector('.tile-move button:last-child').click();
+      first.querySelector(".drag-handle").click();byId("layout-later").click();
       byId("layout-done").click();
       var saved=JSON.parse(localStorage.getItem("home-panel-settings-v1"));
       check(saved.order[0]==="t1" && saved.order[1]==="t0","Done persists order");
@@ -341,13 +341,14 @@ setTimeout(function () {
   try {
     shell.style.maxWidth="none";width(660);
     var tv=document.querySelector(".tile.media"), initial=tv.offsetWidth, resize=tv.querySelector(".resize-handle");
-    var panel=tv.querySelector(".tile-resize-panel"), columns=panel.querySelector("select"), height=panel.querySelector("input");
+    var panel=el("layout-size-panel"), columns=el("layout-width"), height=el("layout-height");
     check(panel.hidden,"size panel hidden in normal mode");
-    open();resize.click();set(columns,3);set(height,480);api.layout();
+    open();tv.querySelector(".drag-handle").click();el("layout-resize").click();
+    set(columns,3);set(height,480);api.layout();
     check(tv.offsetWidth>=initial*2.9 && tv.offsetHeight>=480,"independent size draft");
     el("layout-cancel").click();api.layout();
     check(tv.offsetWidth===initial && panel.hidden,"cancel restores size and closes editor");
-    open();resize.click();set(columns,2);set(height,400);
+    open();tv.querySelector(".drag-handle").click();el("layout-resize").click();set(columns,2);set(height,400);
     el("layout-done").click();api.layout();
     check(JSON.parse(localStorage.getItem(key)).sizes.t2.width===2 &&
       JSON.parse(localStorage.getItem(key)).sizes.t2.height===400,"save dimensions");
@@ -358,6 +359,15 @@ setTimeout(function () {
         width(px);
         var group=document.querySelector(".grid"), cards=group.querySelectorAll(".tile");
         var surface=group.getBoundingClientRect();
+        function geometry(){
+          return Array.prototype.map.call(cards,function(card){
+            return [card.style.left,card.style.top,card.offsetWidth,card.offsetHeight].join("|");
+          }).join(";");
+        }
+        var normal=geometry();
+        open();api.layout();
+        check(normal===geometry() && surface.top===group.getBoundingClientRect().top,"edit geometry "+px+"/"+scale);
+        el("layout-cancel").click();api.layout();surface=group.getBoundingClientRect();
         for(var i=0;i<cards.length;i++){
           var a=cards[i].getBoundingClientRect();
           check(a.left>=surface.left-1 && a.right<=surface.right+1,"tile bounds "+px+"/"+scale);
@@ -372,7 +382,7 @@ setTimeout(function () {
     set(el("tile-size"),100);
     width(175);check(tv.offsetWidth===document.querySelector(".grid").clientWidth,"fits one column");
     width(660);check(tv.offsetWidth===widthTwo,"restores requested width after rotation");
-    open();api.layout();
+    open();tv.querySelector(".drag-handle").click();api.layout();
     var point=resize.getBoundingClientRect();
     mouse(resize,"mousedown",point.left+10,point.top+10);
     mouse(document,"mousemove",point.left+10+tv._layoutStep,point.top+35);
@@ -380,7 +390,7 @@ setTimeout(function () {
     api.layout();check(tv.offsetWidth>widthTwo,"corner drag spans one more column");
     setTimeout(function(){
       try {
-        resize.click();panel.querySelector("button").click();el("layout-done").click();api.layout();
+        resize.click();el("layout-reset-size").click();el("layout-done").click();api.layout();
         check(!JSON.parse(localStorage.getItem(key)).sizes.t2 && tv.offsetWidth===initial,"reset to one column and automatic height");
         check(window.testPosts.length===0,"resizes never post actions");
         out.textContent="PASS";
@@ -408,15 +418,22 @@ setTimeout(async function () {
     if(touch){event.changedTouches=[{clientX:x,clientY:y,identifier:7}];event.touches=event.changedTouches;}
     target.dispatchEvent(event);
   }
-  function drop(card,group,touch){
+  function drop(card,group,touch,x,y,blocked){
     var handle=card.querySelector(".drag-handle"), grip=handle.getBoundingClientRect();
     var surface=group.getBoundingClientRect(), fromX=grip.left+10, fromY=grip.top+10;
-    var toX=surface.left+group.clientWidth*.68, toY=surface.bottom-28;
+    var toX=x===undefined ? surface.left+group.clientWidth*.30 : x;
+    var toY=y===undefined ? surface.bottom+(group===el("tiles").lastChild ? 50 : -70) : y;
     point(handle,touch?"touchstart":"mousedown",fromX,fromY,touch);
     point(document,touch?"touchmove":"mousemove",toX,toY,touch);
-    check(!!group.querySelector(".placement-preview"),"empty drop shows placement preview");
+    var preview=group.querySelector(".placement-preview");
+    check(!!preview && preview.classList.contains("blocked")===!!blocked,"drop preview shows whether the tile fits");
+    var position=preview.style.left+"|"+preview.style.top;
     point(document,touch?"touchend":"mouseup",toX,toY,touch);api.layout();
     check(!document.querySelector(".placement-preview"),"drop clears preview");
+    if (!blocked) check(position===card.style.left+"|"+card.style.top,"drop lands at its preview");
+  }
+  function geometry(card){
+    return [card.style.left,card.style.top,card.offsetWidth,card.offsetHeight].join("|");
   }
   function bounds(){
     Array.prototype.forEach.call(document.querySelectorAll(".grid"),function(group){
@@ -435,8 +452,19 @@ setTimeout(async function () {
   try {
     shell.style.maxWidth="none";shell.style.width="660px";api.layout();
     var card=document.querySelector(".tile"), original=card.parentNode, initial=card.style.top;
-    open();drop(card,original,false);
+    var neighbors=Array.prototype.slice.call(original.querySelectorAll(".tile"),1), home=geometry(card);
+    var baseline=neighbors.map(geometry).join(";");
+    open();
+    check(geometry(card)===home && neighbors.map(geometry).join(";")===baseline,"opening edit preserves all tile sizes and gaps");
+    card.querySelector(".drag-handle").click();el("layout-resize").click();api.layout();
+    check(geometry(card)===home && neighbors.map(geometry).join(";")===baseline,"size controls overlay the dashboard");
+    var tall=original.querySelector(".tile.media").getBoundingClientRect();
+    drop(card,original,false,tall.left-2,tall.top+38,true);
+    check(geometry(card)===home && neighbors.map(geometry).join(";")===baseline,"too-small gap does not move any tile");
+    await settle();
+    drop(card,original,false);
     check(parseFloat(card.style.left)>0 && parseFloat(card.style.top)>120,"draft free placement");
+    check(neighbors.map(geometry).join(";")===baseline,"free move keeps neighboring slots");
     await settle();
     el("layout-cancel").click();api.layout();
     check(card.style.top===initial && card.parentNode===original,
@@ -445,6 +473,7 @@ setTimeout(async function () {
     var anchor=saved().positions.t0;
     check(anchor.group==="Home" && anchor.x>0 && anchor.y>120,"touch drop saved both coordinates");
     check(Math.abs(parseFloat(card.style.top)-anchor.y)<2,"saved vertical gap survives exit");
+    check(neighbors.map(geometry).join(";")===baseline,"saving free placement keeps neighboring slots");
     [320,375,667,900].forEach(function(px){shell.style.width=px+"px";api.layout();bounds();});
     shell.style.width="660px";api.layout();open();
     var other=document.querySelectorAll(".grid")[1];
@@ -452,9 +481,8 @@ setTimeout(async function () {
     await settle();
     el("layout-cancel").click();api.layout();
     check(card.parentNode===original && saved().positions.t0.group==="Home","cancel restores section");
-    open();card.querySelector(".resize-handle").click();
-    var placementButtons=card.querySelectorAll(".tile-resize-panel button");
-    placementButtons[1].click();el("layout-done").click();api.layout();
+    open();card.querySelector(".drag-handle").click();el("layout-resize").click();
+    el("layout-auto-place").click();el("layout-done").click();api.layout();
     check(!saved().positions.t0 && card.style.top===initial,"Auto place clears anchor");
     el("settings-open").click();
     var tileSettings=document.querySelector(".settings-tile");
@@ -550,8 +578,10 @@ def main():
     wizard = wizard.replace("<script>\n(function", WIZARD_MOCK + "<script>\n(function", 1)
     wizard = wizard.replace("</body>", WIZARD_CHECKS + "</body>")
     resize = source.replace("</body>", RESIZE_CHECKS + "</body>")
-    placement = source.replace("<script>\n(function",
-        '<script>fixtures[9].group="Other room";</script><script>\n(function', 1)
+    placement = source.replace("<script>\n(function", """<script>
+fixtures[9].group="Other room";
+localStorage.setItem("home-panel-settings-v1",JSON.stringify({sizes:{t2:{width:1,height:430}}}));
+</script><script>\n(function""", 1)
     placement = placement.replace("</body>", PLACEMENT_AND_BUTTON_CHECKS + "</body>")
     saved = source.replace("<script>\n(function", """<script>
 localStorage.setItem("home-panel-settings-v1", JSON.stringify({sizes:{t2:{width:2,height:400}},tileSize:100,
@@ -598,8 +628,8 @@ setTimeout(function () {
     check(light.querySelector(".lamp-swatch-fill").offsetWidth===24 &&
       light.querySelector(".lamp-swatch").offsetWidth>=44,"saved swatch size and touch area");
     document.getElementById("settings-open").click();document.getElementById("layout-open").click();
-    card.querySelector(".resize-handle").click();
-    var select=card.querySelector(".tile-resize-panel select");
+    card.querySelector(".drag-handle").click();document.getElementById("layout-resize").click();
+    var select=document.getElementById("layout-width");
     select.value="2";select.dispatchEvent(new Event("change"));
     document.getElementById("layout-done").click();window.__panelTest.layout();
     setTimeout(function () {

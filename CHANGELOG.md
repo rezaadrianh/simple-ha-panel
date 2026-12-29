@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.6
+
+- Edit Layout keeps dashboard tile sizes and spacing. Compact handles and a shared toolbar provide move and resize controls.
+- Dropping a tile into empty space keeps neighboring tiles in their existing slots and shows when the tile cannot fit.
+
 ## 1.1.5
 
 - Drop tiles into empty dashboard space and save their positions, with an option to return a tile to automatic placement.
