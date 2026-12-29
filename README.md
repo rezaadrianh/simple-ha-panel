@@ -32,6 +32,8 @@ Open **Settings → Edit Layout**. Move tiles by dragging the move handle or usi
 
 On a compatible light, tap the color swatch to open the picker. **Apply** sends the selected color. The tile shows the color reported by Home Assistant.
 
+Use the arrow in the lower right of a light or media tile to show its extra controls. Media tiles show supported power, play, and pause actions by default. Under **Settings → Tiles and buttons**, use the tile's settings to adjust the color swatch and icon sizes. Weather tiles show current conditions and temperature. Widen one to at least two columns to also show daily forecasts when your weather provider offers them.
+
 ## Try the simulated dashboard
 
 With Python 3.11 or newer, run `python preview_local.py`. Open the loopback URL shown in the terminal and use the simulated Home Assistant address and token printed there. This demo uses local fixtures.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1
+
+- Added a compact weather tile with up to five daily forecasts when widened.
+- Added more icons, separate power on and off glyphs, and adjustable icon and swatch sizes.
+- Folded extra light and media controls to keep the dashboard compact.
+
 ## 1.1.0
 
 - Added an Ingress-first setup wizard with dashboard scanning, entity selection, a panel account, and optional pairing for LAN browsers.

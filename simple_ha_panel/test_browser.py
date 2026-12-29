@@ -14,6 +14,7 @@ CHROME = os.environ.get("PANEL_TEST_CHROME") or next((p for p in [
 MOCK = r"""
 <script>
 window.testPosts = [];
+window.forecastReads = 0;
 var fixtures = [];
 for(var i=0;i<10;i++) {
   var actions=[{id:"on",enabled:true},{id:"off",enabled:true}];
@@ -34,6 +35,8 @@ window.XMLHttpRequest=function(){
   this.send=function(body){
     var response;
     if(self.url==="api/state") response={tiles:fixtures,connected:true,read_only:window.readOnlyState};
+    else if(self.url==="api/forecast/weather"){window.forecastReads++;response={forecast:[
+      {date:"2026-12-29",condition:"partlycloudy",high:30,low:25},{date:"2026-12-30",condition:"rainy",high:29,low:24}]};}
     else if(self.url==="api/request-id") response={id:"1234567890123456"};
     else if(self.url==="api/confirm") response={confirmation:"test"};
     else if(self.url==="api/action"){
@@ -66,6 +69,11 @@ setTimeout(function(){
   window.__panelTest.layout();
   var cards=document.querySelectorAll(".grid .tile");
   check(cards.length===10,"fixture tiles");
+  check(cards[2].querySelectorAll(".tile-advanced button").length>0 &&
+    cards[2].querySelector(".tile-advanced").hidden,"TV starts with extra controls folded");
+  check(cards[2].querySelector(".actions").querySelectorAll("button").length===4,"TV shows four primary actions");
+  cards[2].querySelector(".tile-disclosure").click();
+  window.__panelTest.layout();
   function pos(i){return {x:parseFloat(cards[i].style.left),y:parseFloat(cards[i].style.top),h:cards[i].offsetHeight};}
   check(pos(0).x===pos(5).x && pos(1).x===pos(6).x && pos(2).x===pos(7).x,"column pairing");
   check(pos(5).y < pos(7).y && pos(6).y===pos(5).y,"independent heights");
@@ -215,7 +223,10 @@ setTimeout(function(){
       var saved=JSON.parse(localStorage.getItem("home-panel-settings-v1"));
       check(saved.order[0]==="t1" && saved.order[1]==="t0","Done persists order");
       var swatch=first.querySelector(".lamp-swatch");
-      check(swatch && swatch.style.backgroundColor==="rgb(10, 20, 30)","swatch shows HA value");
+      check(first.querySelector(".tile-advanced").hidden,"light extras start folded");
+      first.querySelector(".tile-disclosure").click();
+      check(!first.querySelector(".tile-advanced").hidden,"light extras expand");
+      check(swatch && swatch.firstChild.style.backgroundColor==="rgb(10, 20, 30)","swatch shows HA value");
       swatch.click();
       check(!byId("lamp-color-view").hidden && byId("lamp-color-apply").disabled,"picker starts with no draft change");
       check(!!byId("lamp-color-picker").querySelector(".color-wheel"),"device picker uses color wheel");
@@ -226,7 +237,7 @@ setTimeout(function(){
       swatch.click();byId("lamp-color-presets").children[2].click();
       fixtures[0].controls[0].value="#182836";window.__panelTest.refresh();
       step(function(){
-        check(swatch.style.backgroundColor==="rgb(24, 40, 54)","poll updates reported swatch");
+        check(swatch.firstChild.style.backgroundColor==="rgb(24, 40, 54)","poll updates reported swatch");
         byId("lamp-color-apply").click();byId("lamp-color-apply").click();
         step(function(){
           check(window.testPosts.length===1 && window.testPosts[0].value==="#3478f6","Apply sends one draft color");
@@ -441,8 +452,49 @@ setTimeout(function () {
   document.body.appendChild(out);
 },150);
 </script></body>""")
+    weather = source.replace("<script>\n(function", """<script>
+fixtures[4]={id:"weather",name:"Home",group:"Home",kind:"weather",state:"partlycloudy",actions:[],
+  weather:{temperature:30.6,unit:"°C",forecast:true}};
+fixtures[0].kind="light";fixtures[0].state="on";
+fixtures[0].controls=[{id:"cap_rgb",label:"Color",type:"color",value:"#fab123",enabled:true}];
+localStorage.setItem("home-panel-settings-v1",JSON.stringify({tileSize:100,tiles:{t0:{
+  swatchSize:24,presentation:{on:{mode:"icon",icon:"│",iconSize:32},off:{mode:"icon",icon:"○",iconSize:24}}
+}}}));
+</script><script>\n(function""", 1)
+    weather = weather.replace("</body>", """<script>
+setTimeout(function () {
+  var out=document.createElement("pre");out.id="browser-test-result";document.body.appendChild(out);
+  function check(ok,message){if(!ok)throw Error(message);}
+  var card=document.querySelector(".tile.weather"), light=document.querySelector(".tile.light");
+  var shell=document.querySelector(".shell"), forecast=card.querySelector(".weather-forecast");
+  shell.style.maxWidth="none";shell.style.width="660px";window.__panelTest.layout();
+  try {
+    check(card.querySelector(".state").textContent==="Partly cloudy" &&
+      card.querySelector(".weather-temp").textContent==="30.6 °C","compact current weather");
+    check(forecast.hidden && window.forecastReads===0,"no forecast when compact");
+    check(light.querySelector(".action-icon").style.fontSize==="32px","saved icon size");
+    light.querySelector(".tile-disclosure").click();window.__panelTest.layout();
+    check(light.querySelector(".lamp-swatch-fill").offsetWidth===24 &&
+      light.querySelector(".lamp-swatch").offsetWidth>=44,"saved swatch size and touch area");
+    document.getElementById("settings-open").click();document.getElementById("layout-open").click();
+    card.querySelector(".resize-handle").click();
+    var select=card.querySelector(".tile-resize-panel select");
+    select.value="2";select.dispatchEvent(new Event("change"));
+    document.getElementById("layout-done").click();window.__panelTest.layout();
+    setTimeout(function () {
+      try {
+        check(!forecast.hidden && forecast.querySelectorAll(".weather-day").length===2,"wide daily forecast");
+        check(window.forecastReads===1 && window.testPosts.length===0,"no writes and one forecast read");
+        shell.style.width="165px";window.__panelTest.layout();
+        check(forecast.hidden,"forecast hides when the display narrows");
+        out.textContent="PASS";
+      }catch(error){out.textContent="FAIL: "+error.message;}
+    },120);
+  }catch(error){out.textContent="FAIL: "+error.message;}
+},150);
+</script></body>""")
     for name, content in (("dashboard", dashboard), ("layout and color", layout), ("tile resize", resize),
-                          ("saved tile sizes", saved), ("wizard", wizard)):
+                          ("saved tile sizes", saved), ("weather and icon sizing", weather), ("wizard", wizard)):
       with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         page = Path(tmp) / "test.html"
         page.write_text(content, encoding="utf-8")

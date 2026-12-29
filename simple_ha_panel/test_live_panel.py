@@ -92,6 +92,28 @@ class LiveTests(unittest.TestCase):
         payload = {"id": tile, "action": action, "request_id": "a" * 16, **extra}
         return self.panel.action(payload)[0]
 
+    def test_weather_current_and_cached_daily_forecast_use_configured_tile(self):
+        self.panel.tiles = [dict(id="weather", name="Home", group="Room", kind="entity",
+                                 entity="weather.home", actions={}), TILES[2]]
+        self.ha.states["weather.home"] = dict(entity_id="weather.home", state="partlycloudy",
+                                               attributes={"temperature":30.6,"temperature_unit":"°C"})
+        self.ha.services["weather"] = {"get_forecasts": {}}
+        weather = self.panel.state()["tiles"][0]
+        self.assertEqual(weather["kind"], "weather")
+        self.assertEqual(weather["weather"], {"temperature":30.6, "unit":"°C", "forecast":True})
+        self.assertFalse(weather["control_reason"])
+        self.assertEqual(self.ha.posts, [])
+        with patch.object(self.ha, "request", return_value={
+            "service_response":{"weather.home":{"forecast":[
+                {"datetime":"2026-12-29T12:00:00+00:00","condition":"rainy","temperature":30,"templow":25},
+                {"datetime":"bad","temperature":99}]}}}) as request:
+            self.assertIsNone(self.panel.weather_forecast("lamp"))
+            expected = [{"date":"2026-12-29","condition":"rainy","high":30,"low":25}]
+            self.assertEqual(self.panel.weather_forecast("weather"), expected)
+            self.assertEqual(self.panel.weather_forecast("weather"), expected)
+        request.assert_called_once_with("/api/services/weather/get_forecasts?return_response",
+                                        {"entity_id":"weather.home","type":"daily"})
+
     def test_brightness_uses_configured_target(self):
         self.panel.tiles = [{**TILES[2], "brightness": True}]
         self.ha.states["light.desk"]["attributes"]["supported_color_modes"] = ["hs"]

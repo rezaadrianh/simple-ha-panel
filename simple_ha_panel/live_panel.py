@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 
-from capabilities import ENTITY_ID, SECURE_ACTIONS, action_data, capabilities, target_of, private_helper, clean_tile
+from capabilities import ENTITY_ID, SECURE_ACTIONS, action_data, capabilities, target_of, private_helper, clean_tile, finite_number
 from server import HomeAssistant, Panel
 
 ENTITY = re.compile(r"[a-z][a-z0-9_]*\.[a-z0-9_]+")
@@ -182,6 +182,8 @@ class LivePanel(Panel):
         self.max_report_age = max_report_age
         self.challenges = {}
         self.service_cache = (0, set())
+        self.forecast_cache = {}
+        self.forecast_lock = threading.Lock()
         if camera_entity and not re.fullmatch(r"camera\.[a-z0-9_]+", camera_entity):
             raise ValueError("Invalid camera entity.")
         self.camera_entity = camera_entity
@@ -191,6 +193,40 @@ class LivePanel(Panel):
         if not self.camera_entity:
             raise ValueError("No camera configured.")
         return self.source.camera_frame(self.camera_entity)
+
+    def weather_forecast(self, tile_id):
+        tile = next((tile for tile in self.tiles if tile["id"] == tile_id), None)
+        entity = target_of(tile) if tile else ""
+        if not ENTITY_ID.fullmatch(entity) or not entity.startswith("weather."):
+            return None
+        with self.forecast_lock:
+            now = time.monotonic()
+            cached = self.forecast_cache.get(entity)
+            if cached and now < cached[0]:
+                return cached[1]
+            forecast = []
+            try:
+                response = self.source.request("/api/services/weather/get_forecasts?return_response",
+                                               {"entity_id": entity, "type": "daily"})
+                rows = response["service_response"][entity]["forecast"]
+                if isinstance(rows, list):
+                    for row in rows[:5]:
+                        if not isinstance(row, dict):
+                            continue
+                        stamp = row.get("datetime")
+                        if not isinstance(stamp, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", stamp[:10]):
+                            continue
+                        condition = row.get("condition")
+                        forecast.append({
+                            "date": stamp[:10],
+                            "condition": condition[:32] if isinstance(condition, str) else "",
+                            "high": row["temperature"] if finite_number(row.get("temperature")) else None,
+                            "low": row["templow"] if finite_number(row.get("templow")) else None,
+                        })
+            except (OSError, ValueError, TypeError, KeyError):
+                pass
+            self.forecast_cache[entity] = (now + (1800 if forecast else 300), forecast)
+            return forecast
 
     @staticmethod
     def supports_brightness(item):
@@ -365,17 +401,26 @@ class LivePanel(Panel):
             if private_helper(item) and entity.startswith("input_text."):
                 state = "private" if item.get("state") not in (None, "unknown", "unavailable") else item.get("state", "unknown")
             attrs = item.get("attributes") or {}
+            is_weather = entity.startswith("weather.")
+            weather = None
+            if is_weather:
+                unit = attrs.get("temperature_unit")
+                temperature = attrs.get("temperature")
+                weather = {"temperature":temperature if finite_number(temperature) else None,
+                           "unit":unit if isinstance(unit, str) and len(unit) <= 8 else "",
+                           "forecast": state not in {"unknown", "unavailable"} and "weather.get_forecasts" in services}
             extra = capabilities(item, services) if tile["kind"] in {"entity", "light", "media"} else []
             if tile.get("brightness"):
                 extra = [cap for cap in extra if cap["id"] != "cap_brightness"]
             # Services are never sent to the client. Each action is resolved again on the server.
             controls = [{k: v for k, v in cap.items() if k != "service"} for cap in extra]
             result.append({"id": tile["id"], "name": tile["name"], "group": tile["group"],
-                           "kind": tile["kind"], "state": state, "actions": actions, "reason": reason,
+                           "kind": "weather" if is_weather else tile["kind"], "state": state,
+                           "weather": weather, "actions": actions, "reason": reason,
                            "controls": controls, "unit": attrs.get("unit_of_measurement", ""),
                            "device_class": attrs.get("device_class", ""),
                            "control_reason": "No supported actions for this entity."
-                           if tile["kind"] == "entity" and not controls and state not in {"unknown", "unavailable"} else "",
+                           if tile["kind"] == "entity" and not is_weather and not controls and state not in {"unknown", "unavailable"} else "",
                            "revision": self.revision, "status_role": tile.get("status_role"),
                            "muted": states.get(entity, {}).get("attributes", {}).get("is_volume_muted")
                            if tile["kind"] == "media" else None,

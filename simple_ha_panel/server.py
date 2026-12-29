@@ -206,6 +206,11 @@ class Panel:
             return self.reply(start, "200 OK", PAGE.read_bytes(), "text/html; charset=utf-8")
         if path == "/api/state" and method == "GET":
             return self.reply(start, "200 OK", self.state())
+        if path.startswith("/api/forecast/") and method == "GET" and hasattr(self, "weather_forecast"):
+            rows = self.weather_forecast(path[len("/api/forecast/"):])
+            if rows is not None:
+                return self.reply(start, "200 OK", {"forecast": rows})
+            return self.reply(start, "404 Not Found", {"error": "Weather tile not found."})
         if path == "/api/request-id" and method == "POST":
             if environ.get("HTTP_X_PANEL_REQUEST") != "1" or environ.get("CONTENT_TYPE") != "application/json":
                 return self.reply(start, "403 Forbidden", {"error": "Request denied."})
