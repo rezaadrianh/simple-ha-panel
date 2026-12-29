@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.5
+
+- Drop tiles into empty dashboard space and save their positions, with an option to return a tile to automatic placement.
+- Reorder buttons within a tile and set their presentation together, with a Custom indicator for mixed styles.
+
 ## 1.1.4
 
 - Draws the standard power symbol directly on tiles and icon buttons, including on browsers whose fonts lack the symbol.

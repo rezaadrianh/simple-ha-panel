@@ -174,7 +174,8 @@ body { color: var(--text-color); }
 .color-entry { display: flex; align-items: center; gap: 6px; }
 .color-wheel { display: block; width: 160px; height: 160px; touch-action: none; }
 .color-picker { padding: 8px; border: 1px solid #527a68; border-radius: 8px; }
-.setting-action-row { padding: 4px 0; }
+.setting-action-row { padding: 4px 0; border-top:1px solid #52796c; margin-top:5px; }
+.setting-action-order button { margin-right:4px; }
 .setting-action-row select, .settings-tile select { color: #102e27; min-height: 38px; max-width: 100%; }
 .setting-action-row input[type=text] { width: 110px !important; }
 .tile-icon, .action-icon { display: inline-block; }
@@ -254,6 +255,9 @@ html.standby-active, html.standby-active body { background: #000; }
 .editing-layout .tile { outline:1px dashed #a6edc6; -webkit-animation:tile-wiggle .24s ease-in-out 3 alternate; animation:tile-wiggle .24s ease-in-out 3 alternate; }
 .editing-layout .tile.drag-source { opacity:.64; }
 .editing-layout .tile.drop-target { outline:3px solid #fff; }
+.editing-layout .grid { outline:1px dashed #547d72; }
+.placement-preview { position:absolute; pointer-events:none; box-sizing:border-box; z-index:2;
+  border:2px dashed #b6f7d6; border-radius:10px; background:rgba(165,237,195,.16); }
 @-webkit-keyframes tile-wiggle { from {-webkit-transform:rotate(-.6deg)} to {-webkit-transform:rotate(.6deg)} }
 @keyframes tile-wiggle { from {transform:rotate(-.6deg)} to {transform:rotate(.6deg)} }
 @media (prefers-reduced-motion:reduce) { .editing-layout .tile { -webkit-animation:none; animation:none; } }
@@ -279,7 +283,7 @@ html.standby-active, html.standby-active body { background: #000; }
   <div id="layout-tools" hidden><strong>Edit Layout</strong>
     <button type="button" id="layout-cancel">Cancel</button>
     <button type="button" id="layout-done">Done</button>
-    <div>Drag a tile or use its move buttons. Device controls are paused.</div>
+    <div>Drop on an empty area for free placement, or on another tile to change the order. Device controls are paused.</div>
     <div id="layout-status" role="status"></div>
   </div>
   <p id="notice" role="status"></p><div id="tiles"></div>
@@ -335,7 +339,7 @@ html.standby-active, html.standby-active body { background: #000; }
     volume_up:"Volume +", volume_down:"Volume −", source:"Select source"};
   var tiles = [], asleep = false, sending = false, demo = false, readOnly = false, resync = false, stateRequest;
   var idleTimer, clockTimer, lastWake = 0, noticeTimer, cancelVerification;
-  var editOrder = null, editSizes = null, drag = null, lastDrag = 0, colorDraft = null;
+  var editOrder = null, editSizes = null, editPositions = null, drag = null, lastDrag = 0, colorDraft = null;
   var cameraView = document.getElementById("camera-view"), cameraImage = document.getElementById("camera-image");
   var cameraStatus = document.getElementById("camera-status"), cameraOpen = document.getElementById("camera-open");
   var cameraRequest, cameraTimer, cameraURL;
@@ -350,7 +354,7 @@ html.standby-active, html.standby-active body { background: #000; }
   var tileSizeInput = document.getElementById("tile-size");
   if (tileSizeInput.type !== "range") { tileSizeInput.type = "number"; }
   var tileSizeValue = document.getElementById("tile-size-value");
-  function defaultSettings() { return {colors:{}, tiles:{}, sizes:{}, order:[], sound:true, tileSize:100, clockFormat:"24"}; }
+  function defaultSettings() { return {colors:{}, tiles:{}, sizes:{}, positions:{}, order:[], sound:true, tileSize:100, clockFormat:"24"}; }
   function normalizedSize(value) {
     value = value || {};
     return {
@@ -367,6 +371,8 @@ html.standby-active, html.standby-active body { background: #000; }
     if (!saved || typeof saved !== "object") return empty;
     return {colors:saved.colors || empty.colors, tiles:saved.tiles || empty.tiles,
       sizes:saved.sizes && typeof saved.sizes === "object" && !Array.isArray(saved.sizes) ? saved.sizes : empty.sizes,
+      positions:saved.positions && typeof saved.positions === "object" && !Array.isArray(saved.positions) ?
+        saved.positions : empty.positions,
       order:Array.isArray(saved.order) ? saved.order : empty.order, sound:saved.sound !== false,
       tileSize:normalizeTileSize(saved.tileSize), clockFormat:saved.clockFormat === "12" ? "12" : "24"};
   }
@@ -390,6 +396,32 @@ html.standby-active, html.standby-active body { background: #000; }
     var sizes = editSizes || settings.sizes;
     return normalizedSize(Object.prototype.hasOwnProperty.call(sizes,id) ? sizes[id] : null);
   }
+  function tilePlacementFor(id) {
+    var positions = editPositions || settings.positions;
+    var position = Object.prototype.hasOwnProperty.call(positions,id) && positions[id];
+    if (!position || typeof position.group !== "string") return null;
+    return (position.x === null && position.y === null) ||
+      (typeof position.x === "number" && position.x >= 0 && position.x <= 1 &&
+       typeof position.y === "number" && position.y >= 0 && position.y <= 50000) ? position : null;
+  }
+  function tileGroup(tile) {
+    var position = tilePlacementFor(tile.id);
+    return position ? position.group : tile.group;
+  }
+  function availableTop(left, width, top, height, occupied, gap) {
+    var next;
+    do {
+      next = top;
+      occupied.forEach(function (rect) {
+        if (left < rect.left + rect.width + gap && left + width + gap > rect.left &&
+            next < rect.top + rect.height + gap && next + height + gap > rect.top) {
+          next = rect.top + rect.height + gap;
+        }
+      });
+      if (next === top) return top;
+      top = next;
+    } while (true);
+  }
   function spanSlot(heights, span) {
     var best = {col:0, top:Infinity}, col, i;
     for (col = 0; col + span <= heights.length; col++) {
@@ -406,6 +438,7 @@ html.standby-active, html.standby-active body { background: #000; }
       if (!width) continue;
       var gap = Math.round(6 * scale), cols = Math.max(1, Math.min(8, Math.floor((width + gap) / (104 * scale + gap))));
       var cell = (width - (cols - 1) * gap) / cols, heights = [], max = 0, hasSpans = false;
+      var measured = [], occupied = [], manual = false;
       for (i = 0; i < cards.length; i++) {
         if (cols > 1 && tileSizeFor(cards[i]._tile.id).width > 1) { hasSpans = true; break; }
       }
@@ -417,7 +450,6 @@ html.standby-active, html.standby-active body { background: #000; }
         var col = slot.col;
         card._layoutStep = cell + gap; card._layoutColumns = cols;
         card.style.width = (cell * span + gap * (span - 1)) + "px";
-        card.style.left = (col * (cell + gap)) + "px"; card.style.top = slot.top + "px";
         card.style.minHeight = Math.round((size.height || 76) * scale) + "px";
         card.style.padding = Math.round(6 * scale) + "px";
         card.querySelector("strong").style.fontSize = (12 * scale) + "px";
@@ -446,11 +478,44 @@ html.standby-active, html.standby-active body { background: #000; }
         }
         if (card.layoutWeather) card.layoutWeather(span >= 2 && card.clientWidth >= 190, scale);
         card._height = card.offsetHeight;
+        var placement = tilePlacementFor(card._tile.id);
+        var position = placement && placement.x !== null ? placement : null;
+        if (position) manual = true;
+        measured.push({card:card, width:card.offsetWidth, height:card._height, span:span,
+          left:col * (cell + gap), top:slot.top, position:position});
         var bottom = slot.top + card._height, end = col + span;
         for (; col < end; col++) heights[col] = bottom + gap;
         max = Math.max(max, bottom);
       }
-      group.style.height = max + "px";
+      if (manual) {
+        max = 0;
+        measured.filter(function (item) { return !!item.position; }).forEach(function (item) {
+          item.left = Math.round(item.position.x * Math.max(0,width - item.width));
+          item.top = availableTop(item.left,item.width,Math.round(item.position.y * scale),item.height,occupied,gap);
+          occupied.push(item);
+        });
+        measured.filter(function (item) { return !item.position; }).forEach(function (item) {
+          var bestTop = Infinity, bestLeft = 0, column;
+          for (column = 0; column + item.span <= cols; column++) {
+            var x = column * (cell + gap), y = availableTop(x,item.width,0,item.height,occupied,gap);
+            if (y < bestTop) { bestTop = y; bestLeft = x; }
+          }
+          item.left = bestLeft; item.top = bestTop; occupied.push(item);
+        });
+      }
+      measured.forEach(function (item) {
+        item.card.style.left = item.left + "px"; item.card.style.top = item.top + "px";
+        max = Math.max(max,item.top + item.height);
+      });
+      var canvasHeight = max;
+      if (editOrder) {
+        canvasHeight += 180;
+        if (g === groups.length - 1) {
+          canvasHeight = Math.max(canvasHeight,
+            (window.innerHeight || document.documentElement.clientHeight) - Math.max(0,group.getBoundingClientRect().top));
+        }
+      }
+      group.style.height = canvasHeight + "px";
     }
   }
   function layout() {
@@ -516,6 +581,31 @@ html.standby-active, html.standby-active body { background: #000; }
     if (id === "mute" && tile.muted) return "Unmute";
     if (id === "reconcile") return "Review power state";
     return labels[id] || id;
+  }
+  function orderedActions(items, choice, reverseLegacy) {
+    var order = choice.actionOrder, ordered = items.slice();
+    if (!Array.isArray(order)) return reverseLegacy && choice.reverse ? ordered.reverse() : ordered;
+    var result = [];
+    order.forEach(function (id) {
+      var match = ordered.filter(function (item) { return item.id === id; })[0];
+      if (match && result.indexOf(match) === -1) result.push(match);
+    });
+    return result.concat(ordered.filter(function (item) { return result.indexOf(item) === -1; }));
+  }
+  function isPrimaryAction(tile, id) {
+    return tile.kind !== "media" || ["on","off","play","pause"].indexOf(id) >= 0;
+  }
+  function isAdvancedControl(tile, id) {
+    return tile.kind === "media" || ["cap_rgb","cap_brightness","cap_color_temp"].indexOf(id) >= 0;
+  }
+  function defaultActionIcon(id) {
+    return ({on:"│",off:"○",wake:"⏻",shutdown:"⏻",play:"▷",pause:"Ⅱ",stop:"■",
+      previous:"‹",next:"›",volume_up:"+",volume_down:"−",run:"✦"})[id] || "●";
+  }
+  function presentationMode(choice, id) {
+    var mode = ((choice.presentation || {})[id] || {}).mode;
+    return ["default","custom","icon"].indexOf(mode) !== -1 ? mode :
+      ((choice.labels || {})[id] ? "custom" : "default");
   }
   function optionCheckbox(parent, text, checked, change) {
     var label = document.createElement("label"), input = document.createElement("input");
@@ -785,66 +875,129 @@ html.standby-active, html.standby-active body { background: #000; }
       colorEditor(iconBox, tileSetting(tile).iconColor || colorValue(colorFields[2]), function (value) {
         var choice = settings.tiles[tile.id] = tileSetting(tile); choice.iconColor = value; saveSettings();
       }, tile.name + " tile icon");
-      var actions = tile.actions.map(function (action) { return action.id; });
-      (tile.controls || []).forEach(function (control) { actions.push(control.id); });
-      if (actions.indexOf("cap_rgb") !== -1) {
+      if ((tile.controls || []).some(function (control) { return control.id === "cap_rgb"; })) {
         sizeSetting(details, "Color swatch size (px)", tileSetting(tile).swatchSize, 16, 96, 44, function (size) {
           var pref = settings.tiles[tile.id] = tileSetting(tile); pref.swatchSize = size; saveSettings();
         });
       }
-      if (tile.brightnessConfigured && actions.indexOf("brightness") === -1) actions.push("brightness");
-      if (actions.filter(function (action) { return action !== "brightness"; }).length > 1) {
-        optionCheckbox(details, "Reverse buttons", !!tileSetting(tile).reverse, function (checked) {
-          var choice = settings.tiles[tile.id] = tileSetting(tile);
-          choice.reverse = checked; saveSettings();
-        });
-      }
-      actions.forEach(function (action) {
-        var controls = document.createElement("div"); controls.className = "setting-action-row";
-        optionCheckbox(controls, actionLabel(tile, action), !(tileSetting(tile).buttons || {})[action], function (checked) {
-          var choice = settings.tiles[tile.id] = tileSetting(tile);
-          choice.buttons = choice.buttons || {}; choice.buttons[action] = !checked; saveSettings();
-        });
-        if (action !== "brightness") {
-          var choice = settings.tiles[tile.id] = tileSetting(tile);
-          choice.presentation = choice.presentation || {};
-          var presentation = choice.presentation[action] || {
-            mode:(choice.labels || {})[action] ? "custom" : "default"
-          };
-          choice.presentation[action] = presentation;
-          var mode = document.createElement("select");
-          mode.setAttribute("aria-label", tile.name + " " + actionLabel(tile, action) + " presentation");
-          [["default","Default"],["custom","Custom label"],["icon","Icon only"]].forEach(function (entry) {
-            var opt = document.createElement("option"); opt.value = entry[0]; opt.textContent = entry[1]; mode.appendChild(opt);
-          });
-          mode.value = presentation.mode || "default"; controls.appendChild(mode);
-          var custom = document.createElement("div"); controls.appendChild(custom);
-          function drawPresentation() {
-            custom.textContent = "";
-            if (mode.value === "custom") {
-              var field = document.createElement("input"); field.type = "text"; field.maxLength = 32;
-              field.placeholder = "Button label"; field.value = presentation.label || (choice.labels || {})[action] || "";
-              field.setAttribute("aria-label", "Button label");
-              field.addEventListener("change", function () { presentation.label = field.value.trim(); saveSettings(); });
-              custom.appendChild(field);
-            } else if (mode.value === "icon") {
-              iconSelect(custom, presentation.icon || "●", function (value) { presentation.icon=value; saveSettings(); }, "Button icon");
-              sizeSetting(custom, "Icon size (px)", presentation.iconSize, 12, 40, 18, function (size) {
-                presentation.iconSize = size; saveSettings();
-              });
-              colorEditor(custom, presentation.color || "#ffffff", function (value) {
-                presentation.color=value; saveSettings();
-              }, "Button icon");
-            }
-          }
-          mode.addEventListener("change", function () { presentation.mode=mode.value; drawPresentation(); saveSettings(); });
-          drawPresentation();
-        }
-        details.appendChild(controls);
-      });
+      renderButtonSettings(details, tile);
       }
       list.appendChild(box);
     });
+  }
+  function presentationSelect(label, bulk) {
+    var select = document.createElement("select");
+    select.setAttribute("aria-label", label);
+    [["default","Default"],["custom","Custom label"],["icon","Icon only"]].concat(
+      bulk ? [["mixed","Custom"]] : []).forEach(function (entry) {
+      var option = document.createElement("option"); option.value = entry[0]; option.textContent = entry[1];
+      option.disabled = entry[0] === "mixed"; select.appendChild(option);
+    });
+    return select;
+  }
+  function renderButtonSettings(details, tile) {
+    var choice = settings.tiles[tile.id] = tileSetting(tile), rows = [], groups = [];
+    var actionItems = orderedActions(tile.actions, choice, true);
+    var controlItems = orderedActions(tile.controls || [], choice);
+    var bulkRow = document.createElement("label"), bulk = presentationSelect(tile.name + " all buttons", true);
+    bulkRow.className = "setting-row"; bulkRow.textContent = "All buttons"; bulk.className = "all-button-mode";
+    bulkRow.appendChild(bulk); details.appendChild(bulkRow);
+    function syncBulk() {
+      if (!rows.length) { bulkRow.hidden = true; return; }
+      bulk.value = rows.every(function (row) { return row.mode.value === rows[0].mode.value; }) ? rows[0].mode.value : "mixed";
+    }
+    bulk.addEventListener("change", function () {
+      rows.forEach(function (row) { row.setMode(bulk.value); });
+      syncBulk(); saveSettings();
+    });
+    function addGroup(title, items, moveable) {
+      if (!items.length) return;
+      var heading = document.createElement("strong"), list = document.createElement("div"), group = [];
+      heading.textContent = title; details.appendChild(heading); details.appendChild(list);
+      groups.push(group);
+      function drawOrder() {
+        group.forEach(function (row, index) {
+          list.appendChild(row.node);
+          if (row.up) row.up.disabled = index === 0;
+          if (row.down) row.down.disabled = index === group.length - 1;
+        });
+      }
+      items.forEach(function (item) {
+        var id = item.id, label = actionLabel(tile,id), node = document.createElement("div");
+        var row = {id:id, node:node};
+        node.className = "setting-action-row";
+        optionCheckbox(node,label,!(choice.buttons || {})[id],function (checked) {
+          choice.buttons = choice.buttons || {}; choice.buttons[id] = !checked; saveSettings();
+        });
+        if (moveable && items.length > 1) {
+          var moves = document.createElement("div"); moves.className = "setting-action-order"; node.appendChild(moves);
+          [-1,1].forEach(function (step) {
+            var button = document.createElement("button");
+            button.type = "button"; button.textContent = step < 0 ? "↑" : "↓";
+            button.setAttribute("aria-label", "Move " + label + (step < 0 ? " earlier" : " later"));
+            button.addEventListener("click", function () {
+              var index = group.indexOf(row), adjacent = index + step;
+              if (!group[adjacent]) return;
+              group[index] = group[adjacent]; group[adjacent] = row;
+              var newOrder = [];
+              groups.forEach(function (items) { items.forEach(function (entry) { newOrder.push(entry.id); }); });
+              var previous = Array.isArray(choice.actionOrder) ? choice.actionOrder : [];
+              choice.actionOrder = newOrder.concat(previous.filter(function (entry) { return newOrder.indexOf(entry) < 0; }));
+              drawOrder(); saveSettings();
+              (button.disabled ? (step < 0 ? row.down : row.up) : button).focus();
+            });
+            if (step < 0) row.up = button; else row.down = button;
+            moves.appendChild(button);
+          });
+        }
+        if (id !== "cap_rgb" && id !== "brightness") {
+          var mode = presentationSelect(tile.name + " " + label + " presentation",false);
+          var custom = document.createElement("div");
+          mode.value = presentationMode(choice,id);
+          node.appendChild(mode); node.appendChild(custom);
+          var updatePresentation = function (key, value) {
+            choice.presentation = choice.presentation || {};
+            var presentation = choice.presentation[id] || (choice.presentation[id] = {});
+            presentation[key] = value;
+          };
+          var drawPresentation = function () {
+            var presentation = (choice.presentation || {})[id] || {};
+            custom.textContent = "";
+            if (mode.value === "custom") {
+              var field = document.createElement("input"); field.type = "text"; field.maxLength = 32;
+              field.placeholder = "Button label"; field.value = presentation.label || (choice.labels || {})[id] || "";
+              field.setAttribute("aria-label", "Button label");
+              field.addEventListener("change", function () { updatePresentation("label",field.value.trim()); saveSettings(); });
+              custom.appendChild(field);
+            } else if (mode.value === "icon") {
+              iconSelect(custom, presentation.icon || defaultActionIcon(id), function (value) {
+                updatePresentation("icon",value); saveSettings();
+              }, "Button icon");
+              sizeSetting(custom, "Icon size (px)", presentation.iconSize, 12, 40, 18, function (size) {
+                updatePresentation("iconSize",size); saveSettings();
+              });
+              colorEditor(custom, presentation.color || "#ffffff", function (value) {
+                updatePresentation("color",value); saveSettings();
+              }, "Button icon");
+            }
+          };
+          row.mode = mode;
+          row.setMode = function (value) { mode.value = value; updatePresentation("mode",value); drawPresentation(); };
+          mode.addEventListener("change", function () { row.setMode(mode.value); syncBulk(); saveSettings(); });
+          drawPresentation(); rows.push(row);
+        }
+        group.push(row);
+      });
+      drawOrder();
+    }
+    addGroup("Main buttons", actionItems.filter(function (item) { return isPrimaryAction(tile,item.id); }),true);
+    addGroup("Extra buttons", actionItems.filter(function (item) { return !isPrimaryAction(tile,item.id); }),true);
+    addGroup("Device controls", controlItems.filter(function (item) { return !isAdvancedControl(tile,item.id); }),true);
+    addGroup("Extra controls", controlItems.filter(function (item) { return isAdvancedControl(tile,item.id); }),true);
+    if (tile.brightnessConfigured && !actionItems.some(function (item) { return item.id === "brightness"; })) {
+      addGroup("Brightness",[{id:"brightness"}],false);
+    }
+    syncBulk();
   }
   document.getElementById("settings-open").addEventListener("click", function () {
     if (editOrder || colorDraft) return;
@@ -916,7 +1069,7 @@ html.standby-active, html.standby-active body { background: #000; }
     var presentation = (choice.presentation || {})[id] || {};
     if (presentation.mode === "icon") {
       var icon = document.createElement("span"); icon.className = "action-icon";
-      paintIcon(icon, presentation.icon); icon.style.color = presentation.color || "#ffffff";
+      paintIcon(icon, presentation.icon || defaultActionIcon(id)); icon.style.color = presentation.color || "#ffffff";
       var size = scaledPreference(presentation.iconSize,12,40,18);
       icon.setAttribute("data-size",size); icon.style.fontSize = size + "px";
       icon.setAttribute("aria-hidden", "true"); button.appendChild(icon);
@@ -933,8 +1086,7 @@ html.standby-active, html.standby-active body { background: #000; }
   }
   function bindSync(card, fn) { card._sync.push(fn); }
   function appendActions(container, tile, choice, card, include) {
-    var displayed = tile.actions.slice();
-    if (choice.reverse) displayed.reverse();
+    var displayed = orderedActions(tile.actions, choice, true);
     displayed.forEach(function (action) {
       if (action.id === "brightness" || (choice.buttons || {})[action.id] || !include(action.id)) return;
       var select = null, button = document.createElement("button");
@@ -967,10 +1119,10 @@ html.standby-active, html.standby-active body { background: #000; }
     });
   }
   function appendControls(card, tile, choice, extras) {
-    (tile.controls || []).forEach(function (control) {
+    orderedActions(tile.controls || [], choice).forEach(function (control) {
       if ((choice.buttons || {})[control.id]) return;
       var box = document.createElement("div"), input, button = document.createElement("button"), dirty = false, submitted;
-      var parent = tile.kind === "media" || ["cap_rgb","cap_brightness","cap_color_temp"].indexOf(control.id) >= 0 ? extras : card;
+      var parent = isAdvancedControl(tile,control.id) ? extras : card;
       box.className = "cap-control";
       button.type = "button"; buttonFace(button, tile, choice, control.id, control.label);
       function current() { return (card._tile.controls || []).filter(function (v) { return v.id === control.id; })[0]; }
@@ -1093,14 +1245,24 @@ html.standby-active, html.standby-active body { background: #000; }
     editOrder = ordered.concat(settings.order.filter(function (id) { return ordered.indexOf(id) < 0; }));
     editSizes = Object.create(null);
     Object.keys(settings.sizes).forEach(function (id) { editSizes[id] = normalizedSize(settings.sizes[id]); });
+    var positions = Object.create(null);
+    Object.keys(settings.positions).forEach(function (id) {
+      var position = tilePlacementFor(id);
+      if (position) positions[id] = position;
+    });
+    editPositions = positions;
+    document.getElementById("layout-status").textContent = "";
     settingsView.hidden = true; layoutTools.hidden = false;
     setClass(grid, "editing-layout", true); paint(); scheduleLayout(); layoutDone.focus();
   }
   function closeLayout(save, restoreFocus) {
     if (!editOrder) return;
     cancelDrag();
-    if (save) { settings.order = editOrder; settings.sizes = editSizes; persistSettings(); }
-    editOrder = null; editSizes = null; layoutTools.hidden = true;
+    if (save) {
+      settings.order = editOrder; settings.sizes = editSizes; settings.positions = editPositions;
+      persistSettings();
+    }
+    editOrder = null; editSizes = null; editPositions = null; layoutTools.hidden = true;
     Object.keys(cardNodes).forEach(function (id) { cardNodes[id].syncResize(); });
     setClass(grid, "editing-layout", false); paint(); scheduleLayout();
     if (restoreFocus) document.getElementById("settings-open").focus();
@@ -1110,41 +1272,73 @@ html.standby-active, html.standby-active body { background: #000; }
   document.getElementById("layout-cancel").addEventListener("click", function () { closeLayout(false, true); });
   function layoutPeers(group) {
     return orderedTiles().filter(function (tile) {
-      return tile.group === group && !tileSetting(tile).hidden;
+      return tileGroup(tile) === group && !tileSetting(tile).hidden;
     }).map(function (tile) { return tile.id; });
   }
   function moveTile(id, target) {
     if (!editOrder || id === target || !cardNodes[id]) return;
-    var tile = cardNodes[id]._tile, peers = layoutPeers(tile.group);
-    var from = peers.indexOf(id), to = peers.indexOf(target), next = peers.slice(), i;
+    var tile = cardNodes[id]._tile, group = tileGroup(tile), peers = layoutPeers(group);
+    var from = peers.indexOf(id), to = peers.indexOf(target), next = peers.slice();
     if (from < 0 || to < 0) return;
     next.splice(from, 1); next.splice(to, 0, id);
-    for (i = 0; i < peers.length; i++) {
-      var position = editOrder.indexOf(peers[i]);
-      if (position < 0) { editOrder.push(peers[i]); position = editOrder.length - 1; }
-    }
+    peers.forEach(function (peer) { if (editOrder.indexOf(peer) < 0) editOrder.push(peer); });
+    if (group === tile.group) delete editPositions[id];
+    else editPositions[id] = {group:group, x:null, y:null};
     editOrder = editOrder.map(function (entry) {
       var slot = peers.indexOf(entry); return slot < 0 ? entry : next[slot];
     });
     document.getElementById("layout-status").textContent = tile.name + " moved to " + (to + 1) + " of " + peers.length + ".";
     paint(); scheduleLayout();
   }
-  function dragTarget(point) {
-    if (!drag || !cardNodes[drag.id]) return null;
-    var group = cardNodes[drag.id]._tile.group, ids = layoutPeers(group), i;
-    for (i = 0; i < ids.length; i++) {
-      var card = cardNodes[ids[i]], rect = card.getBoundingClientRect();
-      if (point.clientX >= rect.left && point.clientX <= rect.right &&
-          point.clientY >= rect.top && point.clientY <= rect.bottom) return ids[i];
+  function containsPoint(rect, point) {
+    return point.clientX >= rect.left && point.clientX <= rect.right &&
+      point.clientY >= rect.top && point.clientY <= rect.bottom;
+  }
+  function dropLocation(point) {
+    var groups = Object.keys(groupNodes), group, rect, i;
+    for (i = 0; i < groups.length; i++) {
+      rect = groupNodes[groups[i]].section.getBoundingClientRect();
+      if (containsPoint(rect,point)) { group = groups[i]; break; }
     }
-    return null;
+    if (group === undefined) return null;
+    var source = cardNodes[drag.id], section = groupNodes[group].section;
+    var ids = layoutPeers(group), occupied = [];
+    for (i = 0; i < ids.length; i++) {
+      if (ids[i] === drag.id) continue;
+      var bounds = cardNodes[ids[i]].getBoundingClientRect();
+      if (containsPoint(bounds,point)) {
+        return group === tileGroup(source._tile) ? {target:ids[i]} : null;
+      }
+      occupied.push({left:bounds.left - rect.left, top:bounds.top - rect.top,
+        width:bounds.right - bounds.left, height:bounds.bottom - bounds.top});
+    }
+    var width = Math.min(section.clientWidth,source.offsetWidth), height = source.offsetHeight;
+    var scale = settings.tileSize / 100, maxLeft = section.clientWidth - width;
+    var left = Math.max(0,Math.min(maxLeft,Math.round(point.clientX - rect.left - drag.gripX)));
+    var top = availableTop(left,width,Math.max(0,Math.round(point.clientY - rect.top - drag.gripY)),
+      height,occupied,Math.round(6 * scale));
+    return top / scale <= 50000 ? {section:section, left:left, top:top, width:width, height:height,
+      position:{group:group, x:maxLeft ? left / maxLeft : 0, y:top / scale}} : null;
+  }
+  function clearDropPreview() {
+    if (drag.preview && drag.preview.parentNode) drag.preview.parentNode.removeChild(drag.preview);
   }
   function showDropTarget() {
     if (!drag || !drag.active) return;
-    var target = dragTarget(drag.point);
-    if (drag.target && cardNodes[drag.target]) setClass(cardNodes[drag.target], "drop-target", false);
-    drag.target = target;
-    if (target && target !== drag.id) setClass(cardNodes[target], "drop-target", true);
+    var location = dropLocation(drag.point), target = location && location.target;
+    if (target !== drag.target) {
+      if (drag.target && cardNodes[drag.target]) setClass(cardNodes[drag.target], "drop-target", false);
+      drag.target = target;
+      if (target) setClass(cardNodes[target], "drop-target", true);
+    }
+    if (!location || target) { clearDropPreview(); return; }
+    if (!drag.preview) {
+      drag.preview = document.createElement("div"); drag.preview.className = "placement-preview";
+      drag.preview.setAttribute("aria-hidden", "true");
+    }
+    if (drag.preview.parentNode !== location.section) location.section.appendChild(drag.preview);
+    drag.preview.style.left = location.left + "px"; drag.preview.style.top = location.top + "px";
+    drag.preview.style.width = location.width + "px"; drag.preview.style.height = location.height + "px";
   }
   function dragPoint(event) { return event.changedTouches ? event.changedTouches[0] : event; }
   function startDrag(event, id) {
@@ -1152,8 +1346,10 @@ html.standby-active, html.standby-active body { background: #000; }
         (event.touches && event.touches.length !== 1)) return false;
     var point = dragPoint(event);
     if (!point) return false;
+    var rect = cardNodes[id].getBoundingClientRect();
     drag = {id:id, touch:event.type === "touchstart", identifier:point.identifier,
-      x:point.clientX, y:point.clientY, point:point, active:false};
+      x:point.clientX, y:point.clientY, gripX:point.clientX - rect.left, gripY:point.clientY - rect.top,
+      point:point, active:false};
     return true;
   }
   function updateDrag(event) {
@@ -1190,6 +1386,7 @@ html.standby-active, html.standby-active body { background: #000; }
     if (drag.resize && drag.active && keepResize !== true && editSizes) setTileSize(drag.id, drag.size);
     if (cardNodes[drag.id]) setClass(cardNodes[drag.id], "drag-source", false);
     if (drag.target && cardNodes[drag.target]) setClass(cardNodes[drag.target], "drop-target", false);
+    clearDropPreview();
     drag = null;
   }
   function dropTile(event) {
@@ -1200,10 +1397,14 @@ html.standby-active, html.standby-active body { background: #000; }
       if (drag.active && event.cancelable !== false) event.preventDefault();
       cancelDrag(true); return;
     }
-    var id = drag.id, target = drag.active && dragTarget(point);
+    var id = drag.id, location = drag.active && dropLocation(point);
     if (drag.active && event.cancelable !== false) event.preventDefault();
     cancelDrag();
-    if (target) moveTile(id, target);
+    if (!location) return;
+    if (location.target) { moveTile(id, location.target); return; }
+    editPositions[id] = location.position;
+    document.getElementById("layout-status").textContent = cardNodes[id]._tile.name + " placed.";
+    paint(); scheduleLayout();
   }
   document.addEventListener("mousemove", updateDrag);
   document.addEventListener("mouseup", dropTile);
@@ -1274,7 +1475,16 @@ html.standby-active, html.standby-active body { background: #000; }
     addField("Width ", width); addField("Minimum height (px at 100%)", height);
     reset.type = "button"; reset.textContent = "Reset size";
     reset.addEventListener("click", function () { setTileSize(tile.id, null); });
-    panel.appendChild(reset); box.appendChild(handle); box.appendChild(panel); card.appendChild(box);
+    var autoPlace = document.createElement("button");
+    autoPlace.type = "button"; autoPlace.textContent = "Auto place";
+    autoPlace.addEventListener("click", function () {
+      if (!editPositions) return;
+      delete editPositions[tile.id]; paint(); scheduleLayout();
+      document.getElementById("layout-status").textContent = tile.name + " returned to automatic placement.";
+      handle.focus();
+    });
+    panel.appendChild(reset); panel.appendChild(autoPlace);
+    box.appendChild(handle); box.appendChild(panel); card.appendChild(box);
     card.syncResize = function () {
       if (!editSizes) { panel.hidden = true; handle.setAttribute("aria-expanded","false"); }
       var size = tileSizeFor(tile.id);
@@ -1295,7 +1505,7 @@ html.standby-active, html.standby-active body { background: #000; }
       button.textContent = step < 0 ? "↑" : "↓";
       button.setAttribute("aria-label", "Move " + tile.name + (step < 0 ? " earlier" : " later"));
       button.addEventListener("click", function () {
-        var peers = layoutPeers(card._tile.group), index = peers.indexOf(tile.id);
+        var peers = layoutPeers(tileGroup(card._tile)), index = peers.indexOf(tile.id);
         if (peers[index + step]) {
           moveTile(tile.id, peers[index + step]);
           if (button.disabled) layoutDone.focus(); else button.focus();
@@ -1303,7 +1513,7 @@ html.standby-active, html.standby-active body { background: #000; }
       });
       bindSync(card, function () {
         if (!editOrder) return;
-        var peers = layoutPeers(card._tile.group), index = peers.indexOf(tile.id);
+        var peers = layoutPeers(tileGroup(card._tile)), index = peers.indexOf(tile.id);
         button.disabled = !peers[index + step];
       });
       mover.appendChild(button);
@@ -1398,7 +1608,7 @@ html.standby-active, html.standby-active body { background: #000; }
     card._note.hidden = true; card.appendChild(card._note);
     var actions = document.createElement("div"), extras = document.createElement("div");
     actions.className = "actions"; extras.className = "tile-advanced";
-    function primary(id) { return tile.kind !== "media" || ["on","off","play","pause"].indexOf(id) >= 0; }
+    function primary(id) { return isPrimaryAction(tile,id); }
     appendActions(actions, tile, choice, card, primary); card.appendChild(actions);
     if (tile.kind === "media") {
       var moreActions = document.createElement("div"); moreActions.className = "actions";
@@ -1481,11 +1691,12 @@ html.standby-active, html.standby-active body { background: #000; }
     if (resync || readOnly || asleep) clearCodes(grid);
     paintStatus("pc-status", "computer", "pc"); paintStatus("homelab-status", "server", "wake");
     var ordered = orderedTiles().filter(function (t) { return !tileSetting(t).hidden; });
-    var signature = JSON.stringify(ordered.map(function (t) { return [t.id,t.group]; }));
+    var signature = JSON.stringify(ordered.map(function (t) { return [t.id,tileGroup(t)]; }));
     var changed = signature !== orderSignature, seen = Object.create(null), groupsSeen = Object.create(null);
     orderSignature = signature;
     ordered.forEach(function (tile) {
       var choice = tileSetting(tile), sig = structure(tile, choice), card = cardNodes[tile.id];
+      var group = tileGroup(tile);
       seen[tile.id] = true;
       if (card && card._structure !== sig) {
         if (card.contains(document.activeElement)) {
@@ -1496,14 +1707,14 @@ html.standby-active, html.standby-active body { background: #000; }
         delete cardNodes[tile.id]; card = null; changed = true;
       }
       if (!card) { card = makeCard(tile, choice); card._structure = sig; cardNodes[tile.id] = card; changed = true; }
-      if (!groupNodes[tile.group]) {
+      if (!groupNodes[group]) {
         var heading = document.createElement("h2"), section = document.createElement("div");
-        heading.textContent = tile.group; section.className = "grid";
-        groupNodes[tile.group] = {heading:heading, section:section};
-        if (tile.group !== "Other") grid.appendChild(heading);
+        heading.textContent = group; section.className = "grid";
+        groupNodes[group] = {heading:heading, section:section};
+        if (group !== "Other") grid.appendChild(heading);
         grid.appendChild(section); changed = true;
       }
-      groupsSeen[tile.group] = true; syncCard(card, tile);
+      groupsSeen[group] = true; syncCard(card, tile);
     });
     Object.keys(cardNodes).forEach(function (id) {
       if (!seen[id]) { var c = cardNodes[id]; clearCodes(c); if (c.parentNode) c.parentNode.removeChild(c); delete cardNodes[id]; changed = true; }
@@ -1515,12 +1726,17 @@ html.standby-active, html.standby-active body { background: #000; }
       }
     });
     if (changed) {
-      var positions = Object.create(null), desired = [];
+      var positions = Object.create(null), desired = [], groupOrder = [];
       ordered.forEach(function (t) {
-        var g = groupNodes[t.group], n = positions[t.group] || 0, card = cardNodes[t.id];
-        if (!n) { if (t.group !== "Other") desired.push(g.heading); desired.push(g.section); }
+        var group = tileGroup(t), g = groupNodes[group], n = positions[group] || 0, card = cardNodes[t.id];
         if (g.section.children[n] !== card) g.section.insertBefore(card, g.section.children[n] || null);
-        positions[t.group] = n + 1;
+        positions[group] = n + 1;
+      });
+      ordered.map(function (t) { return t.group; }).concat(Object.keys(groupsSeen)).forEach(function (group) {
+        if (!groupsSeen[group] || groupOrder.indexOf(group) !== -1) return;
+        groupOrder.push(group);
+        if (group !== "Other") desired.push(groupNodes[group].heading);
+        desired.push(groupNodes[group].section);
       });
       desired.forEach(function (node, i) { if (grid.children[i] !== node) grid.insertBefore(node, grid.children[i] || null); });
       scheduleLayout();

@@ -391,6 +391,108 @@ setTimeout(function () {
 </script>
 """
 
+PLACEMENT_AND_BUTTON_CHECKS = r"""
+<script>
+setTimeout(async function () {
+  var out=document.createElement("pre");out.id="browser-test-result";document.body.appendChild(out);
+  var api=window.__panelTest, shell=document.querySelector(".shell"), key="home-panel-settings-v1";
+  function check(ok,message){if(!ok)throw Error(message);}
+  function el(id){return document.getElementById(id);}
+  function open(){el("settings-open").click();el("layout-open").click();api.layout();}
+  function set(input,value){input.value=value;input.dispatchEvent(new Event("change"));}
+  function saved(){return JSON.parse(localStorage.getItem(key));}
+  function settle(){return new Promise(function(resolve){setTimeout(resolve,350);});}
+  function point(target,type,x,y,touch){
+    var event=touch ? new Event(type,{bubbles:true,cancelable:true}) :
+      new MouseEvent(type,{bubbles:true,cancelable:true,button:0,clientX:x,clientY:y});
+    if(touch){event.changedTouches=[{clientX:x,clientY:y,identifier:7}];event.touches=event.changedTouches;}
+    target.dispatchEvent(event);
+  }
+  function drop(card,group,touch){
+    var handle=card.querySelector(".drag-handle"), grip=handle.getBoundingClientRect();
+    var surface=group.getBoundingClientRect(), fromX=grip.left+10, fromY=grip.top+10;
+    var toX=surface.left+group.clientWidth*.68, toY=surface.bottom-28;
+    point(handle,touch?"touchstart":"mousedown",fromX,fromY,touch);
+    point(document,touch?"touchmove":"mousemove",toX,toY,touch);
+    check(!!group.querySelector(".placement-preview"),"empty drop shows placement preview");
+    point(document,touch?"touchend":"mouseup",toX,toY,touch);api.layout();
+    check(!document.querySelector(".placement-preview"),"drop clears preview");
+  }
+  function bounds(){
+    Array.prototype.forEach.call(document.querySelectorAll(".grid"),function(group){
+      var cards=group.querySelectorAll(".tile"), surface=group.getBoundingClientRect();
+      for(var i=0;i<cards.length;i++){
+        var a=cards[i].getBoundingClientRect();
+        check(a.left>=surface.left-1 && a.right<=surface.right+1,"responsive tile bounds");
+        for(var j=0;j<i;j++){
+          var b=cards[j].getBoundingClientRect();
+          check(Math.min(a.right,b.right)-Math.max(a.left,b.left)<=1 ||
+            Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)<=1,"responsive tiles do not overlap");
+        }
+      }
+    });
+  }
+  try {
+    shell.style.maxWidth="none";shell.style.width="660px";api.layout();
+    var card=document.querySelector(".tile"), original=card.parentNode, initial=card.style.top;
+    open();drop(card,original,false);
+    check(parseFloat(card.style.left)>0 && parseFloat(card.style.top)>120,"draft free placement");
+    await settle();
+    el("layout-cancel").click();api.layout();
+    check(card.style.top===initial && card.parentNode===original,
+      "cancel restores placement ("+initial+" to "+card.style.top+", same group "+(card.parentNode===original)+")");
+    open();drop(card,original,true);await settle();el("layout-done").click();api.layout();
+    var anchor=saved().positions.t0;
+    check(anchor.group==="Home" && anchor.x>0 && anchor.y>120,"touch drop saved both coordinates");
+    check(Math.abs(parseFloat(card.style.top)-anchor.y)<2,"saved vertical gap survives exit");
+    [320,375,667,900].forEach(function(px){shell.style.width=px+"px";api.layout();bounds();});
+    shell.style.width="660px";api.layout();open();
+    var other=document.querySelectorAll(".grid")[1];
+    drop(card,other,false);check(card.parentNode===other,"free placement in another section");
+    await settle();
+    el("layout-cancel").click();api.layout();
+    check(card.parentNode===original && saved().positions.t0.group==="Home","cancel restores section");
+    open();card.querySelector(".resize-handle").click();
+    var placementButtons=card.querySelectorAll(".tile-resize-panel button");
+    placementButtons[1].click();el("layout-done").click();api.layout();
+    check(!saved().positions.t0 && card.style.top===initial,"Auto place clears anchor");
+    el("settings-open").click();
+    var tileSettings=document.querySelector(".settings-tile");
+    tileSettings.querySelector("[aria-expanded]").click();
+    var bulk=tileSettings.querySelector(".all-button-mode");
+    check(bulk.value==="default","uniform default appearance");
+    set(bulk,"icon");
+    var rows=tileSettings.querySelectorAll(".setting-action-row");
+    var on=rows[0].querySelector("select"), off=rows[1].querySelector("select");
+    check(on.value==="icon" && off.value==="icon" && bulk.value==="icon","bulk applies icon mode");
+    set(on,"custom");set(rows[0].querySelector('input[aria-label="Button label"]'), "Lamp on");
+    check(bulk.value==="mixed" && bulk.options[bulk.selectedIndex].textContent==="Custom","per-button override is mixed");
+    set(bulk,"default");
+    check(on.value==="default" && off.value==="default","bulk restores both defaults");
+    set(bulk,"custom");
+    check(rows[0].querySelector('input[aria-label="Button label"]').value==="Lamp on","custom label preserved");
+    var later=rows[0].querySelector(".setting-action-order button:last-child");
+    later.click();el("settings-close").click();api.layout();
+    check(saved().tiles.t0.actionOrder.join(",")==="off,on","button order persisted");
+    var buttons=document.querySelectorAll(".tile .actions button");
+    check(buttons[0].textContent==="Off" && buttons[1].textContent==="Lamp on","dashboard follows button order");
+    el("settings-open").click();
+    var tvSettings=document.querySelectorAll(".settings-tile")[2];
+    tvSettings.querySelector("[aria-expanded]").click();
+    tvSettings.querySelector('[aria-label="Move On later"]').click();
+    tvSettings.querySelector('[aria-label="Move Stop later"]').click();
+    el("settings-close").click();api.layout();
+    var tv=document.querySelector(".tile.media");
+    check(tv.querySelector(".actions button").textContent==="Off" &&
+      tv.querySelector(".tile-advanced .actions button").textContent==="Previous","TV order within primary and extra buttons");
+    check(tv.querySelector(".tile-advanced").hidden,"TV extra buttons stay collapsed");
+    check(window.testPosts.length===0,"layout and button settings never post device actions");
+    out.textContent="PASS";
+  }catch(error){out.textContent="FAIL: "+error.message;}
+},150);
+</script>
+"""
+
 WIZARD_CHECKS = r"""
 <script>
 setTimeout(function(){
@@ -448,16 +550,22 @@ def main():
     wizard = wizard.replace("<script>\n(function", WIZARD_MOCK + "<script>\n(function", 1)
     wizard = wizard.replace("</body>", WIZARD_CHECKS + "</body>")
     resize = source.replace("</body>", RESIZE_CHECKS + "</body>")
+    placement = source.replace("<script>\n(function",
+        '<script>fixtures[9].group="Other room";</script><script>\n(function', 1)
+    placement = placement.replace("</body>", PLACEMENT_AND_BUTTON_CHECKS + "</body>")
     saved = source.replace("<script>\n(function", """<script>
-localStorage.setItem("home-panel-settings-v1", JSON.stringify({sizes:{t2:{width:2,height:400}},tileSize:100}));
+localStorage.setItem("home-panel-settings-v1", JSON.stringify({sizes:{t2:{width:2,height:400}},tileSize:100,
+  positions:{t0:{group:"Home",x:0.5,y:410}},tiles:{t0:{actionOrder:["off","on"]}}}));
 </script><script>\n(function""", 1)
     saved = saved.replace("</body>", """<script>
 setTimeout(function () {
-  var shell=document.querySelector(".shell"), tv=document.querySelector(".tile.media");
+  var shell=document.querySelector(".shell"), tv=document.querySelector(".tile.media"), card=document.querySelector(".tile");
   shell.style.maxWidth="none";shell.style.width="660px";window.__panelTest.layout();
   var out=document.createElement("pre");out.id="browser-test-result";
-  out.textContent=tv && tv.offsetWidth>1.9*document.querySelector(".tile.switch").offsetWidth &&
-    tv.offsetHeight>=400 && window.testPosts.length===0 ? "PASS" : "FAIL: saved size startup";
+  out.textContent=tv && tv.offsetWidth>1.9*card.offsetWidth && tv.offsetHeight>=400 &&
+    parseFloat(card.style.top)===410 && parseFloat(card.style.left)>0 &&
+    card.querySelector(".actions button").textContent==="Off" && window.testPosts.length===0 ?
+      "PASS" : "FAIL: saved size, placement and button order startup";
   document.body.appendChild(out);
 },150);
 </script></body>""")
@@ -527,7 +635,8 @@ setTimeout(function () {
 },150);
 </script></body>""")
     for name, content in (("dashboard", dashboard), ("layout and color", layout), ("tile resize", resize),
-                          ("saved tile sizes", saved), ("weather and icon sizing", weather),
+                          ("free tile placement and button settings", placement),
+                          ("saved tile size, placement and button order", saved), ("weather and icon sizing", weather),
                           ("protected outlet confirmation", power), ("wizard", wizard)):
       with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         page = Path(tmp) / "test.html"
