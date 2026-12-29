@@ -8,7 +8,7 @@ import socket
 from socketserver import ThreadingMixIn
 import threading
 from pathlib import Path
-from secrets import compare_digest
+from secrets import compare_digest, token_hex
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -168,7 +168,7 @@ class Panel:
                           "toggle": toggle, "group": "Demo", "kind": "light" if toggle else "scene",
                           "actions": [{"id": name, "enabled": True}
                                       for name in (("on", "off") if toggle else ("run",))]})
-        return {"demo": self.password is None, "tiles": tiles}
+        return {"demo": self.password is None, "connected": True, "tiles": tiles}
 
     def action(self, payload):
         if not isinstance(payload, dict) or type(payload.get("id")) is not int:
@@ -206,6 +206,10 @@ class Panel:
             return self.reply(start, "200 OK", PAGE.read_bytes(), "text/html; charset=utf-8")
         if path == "/api/state" and method == "GET":
             return self.reply(start, "200 OK", self.state())
+        if path == "/api/request-id" and method == "POST":
+            if environ.get("HTTP_X_PANEL_REQUEST") != "1" or environ.get("CONTENT_TYPE") != "application/json":
+                return self.reply(start, "403 Forbidden", {"error": "Request denied."})
+            return self.reply(start, "200 OK", {"id": token_hex(16)})
         if path == "/api/camera" and method == "GET" and getattr(self, "camera_entity", ""):
             try:
                 kind, frame = self.camera_frame()
@@ -213,11 +217,13 @@ class Panel:
                 return self.reply(start, "503 Service Unavailable", {"error": "Camera unavailable."})
             return self.reply(start, "200 OK", frame, kind)
         if path in {"/api/action", "/api/confirm"} and method == "POST":
+            if os.environ.get("PANEL_CONTROL_READ_ONLY") == "1":
+                return self.reply(start, "403 Forbidden", {"error": "Panel controls are disabled."})
             if environ.get("HTTP_X_PANEL_REQUEST") != "1" or environ.get("CONTENT_TYPE") != "application/json":
                 return self.reply(start, "403 Forbidden", {"error": "Request denied."})
             try:
                 length = int(environ.get("CONTENT_LENGTH") or "0")
-                if not 1 <= length <= 1024:
+                if not 1 <= length <= 8192:
                     raise ValueError
                 payload = json.loads(environ["wsgi.input"].read(length))
             except (ValueError, UnicodeError):

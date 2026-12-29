@@ -17,7 +17,8 @@ class Proxy(BaseHTTPRequestHandler):
                 return
             body = self.rfile.read(length) if length else None
             headers = {k: v for k, v in self.headers.items()
-                       if k.lower() in {"authorization", "content-type", "x-panel-request"}}
+                       if k.lower() in {"authorization", "content-type", "x-panel-request", "cookie"}}
+            headers["X-Forwarded-Proto"] = "https"
             connection = http.client.HTTPConnection("127.0.0.1", 8099, timeout=45)
             try:
                 connection.request(self.command, self.path, body, headers)

@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 
 from live_panel import Ledger, LivePanel, MEDIA_ACTIONS
+from capabilities import clean_tile
 from server import DEMO_TILES, Demo, HomeAssistant, Panel
 
 
@@ -119,13 +120,15 @@ class Portable:
                 return Panel.reply(start, "302 Found", {}, headers=[("Location", "setup/")])
             if path == "/setup/" and environ["REQUEST_METHOD"] == "GET":
                 page = Path(__file__).with_name("setup.html").read_text(encoding="utf-8")
-                page = page.replace('data-ingress="0"', 'data-ingress="1"') if ingress else page
+                if ingress and not environ.get("panel.trusted_setup"):
+                    page = page.replace('data-ingress="0"', 'data-ingress="1"')
                 return Panel.reply(start, "200 OK", page.encode(), "text/html; charset=utf-8")
             if path == "/setup/config" and environ["REQUEST_METHOD"] == "GET":
                 with self.lock:
                     config = json.loads(self.config.read_text(encoding="utf-8")) if self.config.exists() else {}
-                return Panel.reply(start, "200 OK", {k: config.get(k, default) for k, default in
-                                   [("url", ""), ("tiles", []), ("camera", "")]})
+                return Panel.reply(start, "200 OK", {"url": config.get("url", ""),
+                    "tiles": [clean_tile(t) for t in config.get("tiles", [])],
+                    "camera": config.get("camera", "")})
             if path in {"/setup/discover", "/setup/save"} and environ["REQUEST_METHOD"] == "POST":
                 if environ.get("HTTP_X_PANEL_REQUEST") != "1" or environ.get("CONTENT_TYPE") != "application/json":
                     return Panel.reply(start, "403 Forbidden", {"error": "Request denied."})
@@ -167,7 +170,8 @@ class Portable:
                             states = {s["entity_id"] for s in source.request("/api/states")}
                             services = {d["domain"] + "." + name for d in source.request("/api/services")
                                         for name in d["services"]}
-                            for tile in data["tiles"]:
+                            clean_tiles = [clean_tile(t) for t in data["tiles"]]
+                            for tile in clean_tiles:
                                 actions = tile.get("actions", {})
                                 if not isinstance(actions, dict):
                                     raise SetupError("Tile actions must be an object.")
@@ -186,7 +190,7 @@ class Portable:
                             camera = data.get("camera", "")
                             if camera and camera not in states:
                                 raise SetupError("Unknown camera.")
-                            config = {"url": url, "token": token, "tiles": data["tiles"], "camera": camera}
+                            config = {"url": url, "token": token, "tiles": clean_tiles, "camera": camera}
                             candidate = self.build(config)
                             write_private(self.config, config)
                             self.panel = candidate
@@ -223,4 +227,5 @@ class Portable:
 
 
 def create_app():
-    return Portable(os.environ.get("PANEL_DATA_DIR", "data"))
+    from wizard_app import WizardApp
+    return WizardApp(Portable(os.environ.get("PANEL_DATA_DIR", "data")), standalone=True)

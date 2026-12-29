@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simple HA Panel Sign In</title>
+<style>
+body{margin:0;padding:16px;background:#102e27;color:#f1fff6;font:16px Arial,sans-serif}
+main{max-width:420px;margin:12% auto;padding:18px;background:#25483b;border-radius:12px}
+label,input,button{display:block;width:100%;box-sizing:border-box}
+label{margin:12px 0}input,button{padding:12px;font:inherit;border:1px solid #83ba9e;border-radius:8px}
+button{background:#a6edc6;color:#102e27}a{color:#a6edc6}#message{color:#ffdfab}
+</style></head><body><main>
+<h1 id="title">Sign in</h1>
+<form id="form">
+<div id="credentials"><label>Panel username<input id="username" autocomplete="username"></label>
+<label>Panel password<input id="password" type="password" autocomplete="current-password"></label></div>
+<div id="pairing" style="display:none"><p>Open Simple HA Panel in Home Assistant on a modern device and generate a setup code.</p>
+<label>One-time setup code<input id="code" autocapitalize="off"></label></div>
+<button type="submit" id="submit">Sign in</button></form>
+<p id="message" role="status"></p><p id="pair-link"><a href="pair">Pair this device for setup</a></p>
+</main><script>
+(function(){
+var mode="{{MODE}}", el=function(id){return document.getElementById(id)};
+if(mode==="pair"){el("title").innerHTML="Pair for setup";el("credentials").style.display="none";
+el("pairing").style.display="block";el("pair-link").style.display="none";el("submit").innerHTML="Continue";}
+el("form").onsubmit=function(e){
+if(e.preventDefault)e.preventDefault();var x=new XMLHttpRequest();
+x.open("POST","auth/"+(mode==="pair"?"pair":"login"),true);
+x.setRequestHeader("Content-Type","application/json");x.setRequestHeader("X-Panel-Request","1");
+el("submit").disabled=true;el("message").innerHTML="Please wait…";
+x.onreadystatechange=function(){if(x.readyState!==4)return;el("submit").disabled=false;
+var r={};try{r=JSON.parse(x.responseText)}catch(ignore){}
+if(x.status===200){window.location.href=r.next||"./";return;}
+el("message").innerHTML="";el("message").appendChild(document.createTextNode(r.error||"Connection failed."));};
+x.send(JSON.stringify(mode==="pair"?{code:el("code").value}:{username:el("username").value,password:el("password").value}));
+return false;
+};
+}());
+</script></body></html>

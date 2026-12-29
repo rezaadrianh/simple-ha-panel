@@ -14,6 +14,15 @@ body { background: #102e27; background-image: radial-gradient(ellipse at 85% 0%,
 button, select { font: inherit; color: inherit; }
 button { -webkit-appearance: none; touch-action: manipulation; cursor: pointer; }
 button:disabled { opacity: .42; cursor: default; }
+/* Float layout remains usable on browsers without CSS Grid. */
+.grid { display:block; }
+.grid:after { content:""; display:table; clear:both; }
+.grid .tile { float:left; width:33.333%; border:3px solid #17392f; }
+.actions button { min-width:0; }
+@media (orientation:landscape) { .grid .tile { width:16.666%; } }
+@supports (display:grid) {
+  .grid .tile { float:none; width:auto; border:1px solid rgba(218,255,231,.24); }
+}
 .shell { max-width: 900px; margin: 0 auto; padding: 8px 10px 12px; }
 header, .actions, .meta { display: flex; align-items: center; }
 header { justify-content: space-between; }
@@ -146,11 +155,92 @@ body { color: var(--text-color); }
 #tiles.scaled-tiles .brightness { height: calc(25px * var(--tile-scale)); }
 #tv-open, #tv-close { color: inherit; border: 1px solid rgba(216,255,233,.22); border-radius: 9px; background: rgba(7,32,24,.56); }
 #tv-close { min-height: 44px; padding: 0 12px; }
+/* Independent column placement. The DOM remains in reading order. */
+.grid, #tiles.scaled-tiles .grid { display: block; position: relative; }
+.grid:after { content: none; }
+.grid .tile, #tiles.scaled-tiles .grid .tile {
+  float: none; width: 100%; border: 1px solid rgba(218,255,231,.24);
+}
+.grid.stacked .tile { position: absolute; margin: 0; }
+.dashboard-head .meta { position: static; margin-top: 6px; }
+.dashboard-head .connection-lines { display: block; }
+.tile .actions, .tile.media .actions { display: flex; flex-wrap: wrap; }
+.tile .actions button { flex: 1 1 40%; }
+.tile .state.sensor-value { font-size: 23px; font-weight: bold; line-height: 1.25; }
+.tile .cap-control { margin-top: 5px; }
+.cap-control input, .cap-control select { width: 100%; min-width: 0; }
+.cap-control select, .cap-control input[type=text] { color: #102e27; }
+.color-swatch { width: 44px; height: 44px; flex: 0 0 44px; }
+.color-entry { display: flex; align-items: center; gap: 6px; }
+.color-wheel { display: block; width: 160px; height: 160px; touch-action: none; }
+.color-picker { padding: 8px; border: 1px solid #527a68; border-radius: 8px; }
+.setting-action-row { padding: 4px 0; }
+.setting-action-row select, .settings-tile select { color: #102e27; min-height: 38px; max-width: 100%; }
+.setting-action-row input[type=text] { width: 110px !important; }
+.tile-icon, .action-icon { display: inline-block; }
+header, .toolbar, .actions { display: -webkit-box; display: flex; }
+header { -webkit-box-pack: justify; }
+.actions button { display: inline-block; }
+button:focus, select:focus, input:focus { outline: 2px solid #a6edc6; outline-offset: 1px; }
+/* Shared touch targets and a readable fallback for older browsers. */
+.tile .actions, .tile.media .actions { display:block; display:flex; flex-wrap:wrap; }
+.tile .actions button, .cap-control button { min-width: 44px; min-height: 44px; white-space: normal; overflow-wrap: break-word; }
+.tile .actions button { flex: 1 1 44px; }
+.cap-control input, .cap-control select, .tile .actions select { min-height: 44px; max-width: 100%; }
+.tile .cap-control label { display: block; font-size: 12px; }
+button:focus, input:focus, select:focus { outline: 2px solid #fff; outline-offset: 1px; }
+html.standby-active, html.standby-active body { background: #000; }
+.tile .control-note { display:block; margin:4px 0 0; line-height:1.3; color:#d1eddd; overflow-wrap:break-word; }
+.tile .tile-control-button, #layout-tools button, #lamp-color-view button { min-width:44px; min-height:44px; }
+.tile .lamp-swatch { width:44px; height:44px; border:2px solid #d1eddd; vertical-align:middle; margin-top:5px; }
+.tile .lamp-swatch.neutral { border-style:dashed; background:#284b40; }
+#layout-tools { position:sticky; top:0; z-index:3; padding:8px; background:#153a30; }
+.tile .tile-move { display:none; margin-bottom:5px; }
+.editing-layout .tile-move { display:block; }
+#layout-tools button, .tile-move button, #settings-view #layout-open {
+  min-width:44px; min-height:44px; padding:0 8px; border-radius:8px;
+  border:1px solid #82ad9e; background:#173a31; color:#f1fff6;
+  font-weight:700; vertical-align:middle;
+}
+#layout-tools button:active, .tile-move button:active {
+  background:#a6edc6; border-color:#a6edc6; color:#102e27;
+}
+#layout-tools #layout-done { background:#a6edc6; border-color:#a6edc6; color:#102e27; }
+#layout-tools #layout-done:active { background:#82cfa8; color:#102e27; }
+.tile-move button { margin:0 2px 2px 0; }
+.tile-move button:disabled {
+  background:#25483f; color:#b4ccc1; border-color:#5a8273; opacity:1;
+}
+.tile-move button:focus, #layout-tools button:focus, #settings-view #layout-open:focus {
+  outline:2px solid #fff; outline-offset:2px;
+}
+.tile-move .drag-handle { cursor:move; touch-action:none; -webkit-user-select:none; user-select:none; }
+.tile-resize { display:none; text-align:right; margin-top:5px; }
+.editing-layout .tile-resize { display:block; }
+.tile-resize button, .tile-resize input, .tile-resize select {
+  min-height:44px; max-width:100%; border:1px solid #82ad9e; border-radius:8px;
+  background:#173a31; color:#f1fff6; box-sizing:border-box;
+}
+.tile-resize button { min-width:44px; }
+.tile-resize .resize-handle { cursor:nwse-resize; touch-action:none; -webkit-user-select:none; user-select:none; font-weight:bold; }
+.tile-resize-panel { margin-top:4px; text-align:left; }
+.tile-resize-panel label { display:block; margin:3px 0; }
+.tile-resize-panel input { width:100%; }
+.editing-layout .tile { outline:1px dashed #a6edc6; -webkit-animation:tile-wiggle .24s ease-in-out 3 alternate; animation:tile-wiggle .24s ease-in-out 3 alternate; }
+.editing-layout .tile.drag-source { opacity:.64; }
+.editing-layout .tile.drop-target { outline:3px solid #fff; }
+@-webkit-keyframes tile-wiggle { from {-webkit-transform:rotate(-.6deg)} to {-webkit-transform:rotate(.6deg)} }
+@keyframes tile-wiggle { from {transform:rotate(-.6deg)} to {transform:rotate(.6deg)} }
+@media (prefers-reduced-motion:reduce) { .editing-layout .tile { -webkit-animation:none; animation:none; } }
+#lamp-color-view { position:fixed; top:0; right:0; bottom:0; left:0; z-index:5; overflow:auto; padding:16px; background:#102e27; }
+#lamp-color-view .color-picker { margin:10px 0; }
+#lamp-color-view .color-wheel { max-width:100%; }
+#lamp-color-view #lamp-color-presets button { border:1px solid #e8fff2; margin:3px; }
 </style>
 </head>
 <body>
 <div class="shell">
-<div class="dashboard-head"><header><div><h1>Hello!</h1><time id="greeting-date"></time></div><div class="toolbar">
+<div class="dashboard-head"><header><div><h1 id="greeting">Good Morning</h1><time id="greeting-date"></time></div><div class="toolbar">
   <button type="button" id="camera-open" aria-label="Live Feed" title="Live Feed" hidden>◉</button>
   <button type="button" id="settings-open" aria-label="Settings" title="Settings">⚙</button>
   <button type="button" id="standby" aria-label="Standby" title="Standby">☾</button>
@@ -159,8 +249,14 @@ body { color: var(--text-color); }
     <span class="system-status" id="pc-status" hidden></span>
     <span class="system-status" id="homelab-status" hidden></span>
     <span class="system-status" id="ha-status">Home Assistant · Checking</span>
-  </div><button type="button" id="tv-open" hidden>▣ <strong id="tv-label">Media</strong><span id="tv-badge"></span></button></div>
+  </div></div>
 </div><main>
+  <div id="layout-tools" hidden><strong>Edit Layout</strong>
+    <button type="button" id="layout-cancel">Cancel</button>
+    <button type="button" id="layout-done">Done</button>
+    <div>Drag a tile or use its move buttons. Device controls are paused.</div>
+    <div id="layout-status" role="status"></div>
+  </div>
   <p id="notice" role="status"></p><div id="tiles"></div>
 </main>
 </div>
@@ -168,21 +264,28 @@ body { color: var(--text-color); }
   <header><h2 id="camera-title">Live Feed</h2><button type="button" id="camera-close">Close</button></header>
   <p id="camera-status" role="status"></p><img id="camera-image" alt="Camera view" hidden>
 </section>
-<section id="tv-view" hidden role="dialog" aria-modal="true" aria-labelledby="tv-title">
-  <header><h2 id="tv-title">Media</h2><button type="button" id="tv-close">Close</button></header>
-  <p id="tv-state"></p><div id="tv-controls" class="actions"></div>
-</section>
 <section id="settings-view" hidden role="dialog" aria-modal="true" aria-labelledby="settings-title">
   <header><h2 id="settings-title">Settings</h2><button type="button" id="settings-close">Done</button></header>
-  <p><a href="setup/" style="color:#a3e5c4">Configure Home Assistant and devices</a></p>
+  <p><a href="wizard/" style="color:#a3e5c4">Configure Home Assistant and devices</a></p>
   <fieldset><legend>Dashboard</legend>
+    <button type="button" id="layout-open">Edit Layout</button>
     <div class="setting-row"><label for="tile-size">Tile size</label><output id="tile-size-value" for="tile-size">100%</output></div>
     <input type="range" id="tile-size" min="85" max="180" step="5" value="100">
+    <label for="clock-format">Clock format</label>
+    <select id="clock-format"><option value="24">24-hour</option><option value="12">AM / PM</option></select>
   </fieldset>
   <fieldset><legend>Colors</legend><div id="color-options"></div></fieldset>
   <fieldset><legend>Sound</legend><label><input type="checkbox" id="click-sound"> Button clicks</label></fieldset>
   <fieldset><legend>Tiles and buttons</legend><div id="tile-options"></div></fieldset>
   <button type="button" id="settings-reset">Reset settings</button>
+</section>
+<section id="lamp-color-view" hidden role="dialog" aria-modal="true" aria-labelledby="lamp-color-title">
+  <h2 id="lamp-color-title">Color</h2>
+  <div id="lamp-color-picker"></div>
+  <div id="lamp-color-presets" aria-label="Color presets"></div>
+  <p id="lamp-color-status" role="status"></p>
+  <button type="button" id="lamp-color-cancel">Cancel</button>
+  <button type="button" id="lamp-color-apply">Apply</button>
 </section>
 <button type="button" id="standby-screen" hidden aria-label="Wake panel">
   <span id="standby-face"><span id="standby-day"></span><span id="clock"></span><time id="standby-date"></time></span>
@@ -191,6 +294,11 @@ body { color: var(--text-color); }
 <script>
 (function () {
   "use strict";
+  function setClass(node, name, enabled) {
+    var current = " " + node.className + " ", marker = " " + name + " ";
+    if (enabled && current.indexOf(marker) < 0) node.className += " " + name;
+    if (!enabled) node.className = current.replace(marker, " ").replace(/^\s+|\s+$/g, "");
+  }
   var grid = document.getElementById("tiles"), status = document.getElementById("status");
   var notice = document.getElementById("notice");
   var standby = document.getElementById("standby-screen");
@@ -200,24 +308,31 @@ body { color: var(--text-color); }
   var labels = {on:"On", off:"Off", wake:"Wake", shutdown:"Shut down", run:"Run",
     play:"Play", pause:"Pause", stop:"Stop", previous:"Previous", next:"Next", mute:"Mute",
     volume_up:"Volume +", volume_down:"Volume −", source:"Select source"};
-  var tiles = [], asleep = false, sending = false, demo = false, resync = false, stateRequest;
-  var snapshot = "", idleTimer, clockTimer, lastWake = 0, noticeTimer;
-  var dragging = false;
+  var tiles = [], asleep = false, sending = false, demo = false, readOnly = false, resync = false, stateRequest;
+  var idleTimer, clockTimer, lastWake = 0, noticeTimer, cancelVerification;
+  var editOrder = null, editSizes = null, drag = null, lastDrag = 0, colorDraft = null;
   var cameraView = document.getElementById("camera-view"), cameraImage = document.getElementById("camera-image");
   var cameraStatus = document.getElementById("camera-status"), cameraOpen = document.getElementById("camera-open");
   var cameraRequest, cameraTimer, cameraURL;
-  var tvView = document.getElementById("tv-view"), tvOpen = document.getElementById("tv-open");
   var settingsView = document.getElementById("settings-view"), audio;
-  var icons = {light:"☀", switch:"⏻", automation:"↻", pc:"▣", outlet:"⏻", wake:"▣", scene:"✦", scenes:"✦", media:"▷"};
+  var icons = {light:"☀", switch:"⏻", automation:"↻", pc:"▣", outlet:"⏻", wake:"▣", scene:"✦", scenes:"✦", button:"●", media:"▷", sensor:"●", entity:"●"};
   var colorFields = [
-    ["Text","--text-color","#f1fff6"], ["Buttons","--button-color","#a6edc6"], ["Icons","--icon-color","#cbffe1"],
+    ["Text","--text-color","#f1fff6"], ["Buttons","--button-color","#a6edc6"], ["Icons","--icon-color","#ffffff"],
     ["Standby background","--standby-bg","#000000"], ["Standby clock","--clock-color","#ff932f"],
     ["Standby date","--standby-text","#dddddd"]
   ];
   var storageKey = "home-panel-settings-v1";
   var tileSizeInput = document.getElementById("tile-size");
+  if (tileSizeInput.type !== "range") { tileSizeInput.type = "number"; }
   var tileSizeValue = document.getElementById("tile-size-value");
-  function defaultSettings() { return {colors:{}, tiles:{}, order:[], sound:true, tileSize:100}; }
+  function defaultSettings() { return {colors:{}, tiles:{}, sizes:{}, order:[], sound:true, tileSize:100, clockFormat:"24"}; }
+  function normalizedSize(value) {
+    value = value || {};
+    return {
+      width:typeof value.width === "number" && value.width >= 1 && value.width <= 3 ? Math.round(value.width) : 1,
+      height:typeof value.height === "number" && value.height >= 76 && value.height <= 640 ? Math.round(value.height) : 0
+    };
+  }
   function normalizeTileSize(size) {
     return typeof size === "number" && isFinite(size) ? Math.max(85, Math.min(180, Math.round(size / 5) * 5)) : 100;
   }
@@ -226,8 +341,9 @@ body { color: var(--text-color); }
     try { saved = JSON.parse(window.localStorage.getItem(storageKey)); } catch (_) {}
     if (!saved || typeof saved !== "object") return empty;
     return {colors:saved.colors || empty.colors, tiles:saved.tiles || empty.tiles,
+      sizes:saved.sizes && typeof saved.sizes === "object" && !Array.isArray(saved.sizes) ? saved.sizes : empty.sizes,
       order:Array.isArray(saved.order) ? saved.order : empty.order, sound:saved.sound !== false,
-      tileSize:normalizeTileSize(saved.tileSize)};
+      tileSize:normalizeTileSize(saved.tileSize), clockFormat:saved.clockFormat === "12" ? "12" : "24"};
   }
   var settings = readSettings();
   function colorValue(field) {
@@ -236,17 +352,99 @@ body { color: var(--text-color); }
   }
   function applyColors() {
     var style = document.documentElement.style;
-    colorFields.forEach(function (field) { style.setProperty(field[1], colorValue(field)); });
+    try { colorFields.forEach(function (field) { style.setProperty(field[1], colorValue(field)); }); } catch (_) {}
+    document.body.style.color = colorValue(colorFields[0]);
+    standby.style.backgroundColor = colorValue(colorFields[3]);
+    clock.style.color = colorValue(colorFields[4]);
     var value = colorValue(colorFields[1]);
     var red = parseInt(value.slice(1,3),16), green = parseInt(value.slice(3,5),16), blue = parseInt(value.slice(5,7),16);
-    style.setProperty("--button-ink", red * .299 + green * .587 + blue * .114 > 150 ? "#10251b" : "#fff");
+    try { style.setProperty("--button-ink", red * .299 + green * .587 + blue * .114 > 150 ? "#10251b" : "#fff"); } catch (_) {}
+  }
+  var layoutTimer;
+  function tileSizeFor(id) {
+    var sizes = editSizes || settings.sizes;
+    return normalizedSize(Object.prototype.hasOwnProperty.call(sizes,id) ? sizes[id] : null);
+  }
+  function spanSlot(heights, span) {
+    var best = {col:0, top:Infinity}, col, i;
+    for (col = 0; col + span <= heights.length; col++) {
+      var top = 0;
+      for (i = col; i < col + span; i++) top = Math.max(top, heights[i]);
+      if (top < best.top) best = {col:col, top:top};
+    }
+    return best;
+  }
+  function layoutColumns() {
+    var groups = grid.getElementsByClassName("grid"), scale = settings.tileSize / 100, g, i;
+    for (g = 0; g < groups.length; g++) {
+      var group = groups[g], cards = group.getElementsByClassName("tile"), width = group.clientWidth;
+      if (!width) continue;
+      var gap = Math.round(6 * scale), cols = Math.max(1, Math.min(8, Math.floor((width + gap) / (104 * scale + gap))));
+      var cell = (width - (cols - 1) * gap) / cols, heights = [], max = 0, hasSpans = false;
+      for (i = 0; i < cards.length; i++) {
+        if (cols > 1 && tileSizeFor(cards[i]._tile.id).width > 1) { hasSpans = true; break; }
+      }
+      setClass(group, "stacked", true);
+      for (i = 0; i < cols; i++) heights[i] = 0;
+      for (i = 0; i < cards.length; i++) {
+        var card = cards[i], size = tileSizeFor(card._tile.id), span = Math.min(size.width, cols);
+        var slot = hasSpans ? spanSlot(heights, span) : {col:i % cols, top:heights[i % cols]};
+        var col = slot.col;
+        card._layoutStep = cell + gap; card._layoutColumns = cols;
+        card.style.width = (cell * span + gap * (span - 1)) + "px";
+        card.style.left = (col * (cell + gap)) + "px"; card.style.top = slot.top + "px";
+        card.style.minHeight = Math.round((size.height || 76) * scale) + "px";
+        card.style.padding = Math.round(6 * scale) + "px";
+        card.querySelector("strong").style.fontSize = (12 * scale) + "px";
+        card.querySelector(".state").style.fontSize = (card.querySelector(".sensor-value") ? 23 : 10) * scale + "px";
+        var controls = card.querySelectorAll("button, input, select, .cap-control label, .control-note"), b;
+        for (b = 0; b < controls.length; b++) {
+          var control = controls[b];
+          var isMoveButton = control.parentNode.className === "tile-move";
+          control.style.fontSize = (isMoveButton || control.className === "resize-handle" ?
+            Math.max(16, 16 * scale) : 11 * scale) + "px";
+          if (control.tagName === "BUTTON" || control.tagName === "SELECT" ||
+              (control.tagName === "INPUT" && control.type !== "range")) {
+            control.style.minHeight = Math.max(44, Math.round(44 * scale)) + "px";
+            if ((" " + control.className + " ").indexOf(" lamp-swatch ") !== -1) {
+              control.style.width = control.style.minHeight;
+            }
+          } else if (control.type === "range") {
+            control.style.height = Math.max(26, Math.round(26 * scale)) + "px";
+          }
+        }
+        card._height = card.offsetHeight;
+        var bottom = slot.top + card._height, end = col + span;
+        for (; col < end; col++) heights[col] = bottom + gap;
+        max = Math.max(max, bottom);
+      }
+      group.style.height = max + "px";
+    }
+  }
+  function layout() {
+    try { layoutColumns(); }
+    catch (_) {
+      var groups = grid.getElementsByClassName("grid"), i, j;
+      for (i = 0; i < groups.length; i++) {
+        setClass(groups[i], "stacked", false); groups[i].style.height = "";
+        var cards = groups[i].getElementsByClassName("tile");
+        for (j = 0; j < cards.length; j++) {
+          cards[j].style.position = ""; cards[j].style.width = "100%";
+          cards[j].style.left = ""; cards[j].style.top = "";
+        }
+      }
+    }
+  }
+  function scheduleLayout() {
+    clearTimeout(layoutTimer); layoutTimer = setTimeout(layout, 20);
   }
   function applyTileSize() {
-    grid.style.setProperty("--tile-scale", settings.tileSize / 100);
-    grid.classList.toggle("scaled-tiles", settings.tileSize !== 100);
     tileSizeInput.value = settings.tileSize;
     tileSizeValue.textContent = settings.tileSize + "%";
+    layout();
   }
+  window.addEventListener("resize", scheduleLayout);
+  window.addEventListener("orientationchange", scheduleLayout);
   function persistSettings() {
     try { window.localStorage.setItem(storageKey, JSON.stringify(settings)); } catch (_) {}
   }
@@ -263,9 +461,15 @@ body { color: var(--text-color); }
   }
   tileSizeInput.addEventListener("input", updateTileSize);
   tileSizeInput.addEventListener("change", updateTileSize);
+  var clockFormat = document.getElementById("clock-format");
+  clockFormat.value = settings.clockFormat;
+  clockFormat.addEventListener("change", function () {
+    settings.clockFormat = clockFormat.value === "12" ? "12" : "24";
+    persistSettings(); updateClock(); updateGreeting();
+  });
   function orderedTiles() {
     var ordered = [];
-    settings.order.forEach(function (id) {
+    (editOrder || settings.order).forEach(function (id) {
       tiles.forEach(function (tile) { if (tile.id === id && ordered.indexOf(tile) === -1) ordered.push(tile); });
     });
     tiles.forEach(function (tile) { if (ordered.indexOf(tile) === -1) ordered.push(tile); });
@@ -273,9 +477,12 @@ body { color: var(--text-color); }
   }
   function tileSetting(tile) { return settings.tiles[tile.id] || {}; }
   function actionLabel(tile, id) {
+    var control = (tile.controls || []).filter(function (item) { return item.id === id; })[0];
+    if (control) return control.label;
     if (tile.kind === "scene" && id === "run") return "Activate";
     if (id === "brightness") return "Brightness";
     if (id === "mute" && tile.muted) return "Unmute";
+    if (id === "reconcile") return "Review power state";
     return labels[id] || id;
   }
   function optionCheckbox(parent, text, checked, change) {
@@ -285,22 +492,198 @@ body { color: var(--text-color); }
     input.addEventListener("change", function () { change(input.checked); });
     label.appendChild(input); label.appendChild(document.createTextNode(text)); parent.appendChild(label);
   }
+  var iconCatalog = [["●","Dot"],["☀","Light"],["⏻","Power"],["▣","Computer"],["▷","Play"],
+    ["Ⅱ","Pause"],["■","Stop"],["‹","Previous"],["›","Next"],["+","Plus"],["−","Minus"],
+    ["↻","Refresh"],["✦","Scene"],["⌂","Home"],["♫","Audio"],["▥","Levels"],["⚙","Settings"],
+    ["☾","Night"],["✓","Check"],["✕","Close"],["↑","Up"],["↓","Down"],["◉","Camera"]];
+  function iconSelect(parent, current, change, label) {
+    var select = document.createElement("select");
+    select.setAttribute("aria-label", label);
+    iconCatalog.forEach(function (entry) {
+      var option = document.createElement("option"); option.value = entry[0];
+      option.textContent = entry[0] + " · " + entry[1]; select.appendChild(option);
+    });
+    select.value = current || "●";
+    select.addEventListener("change", function () { change(select.value); });
+    parent.appendChild(select);
+  }
+  function hexRGB(hex) {
+    return [parseInt(hex.slice(1,3),16), parseInt(hex.slice(3,5),16), parseInt(hex.slice(5,7),16)];
+  }
+  function rgbHex(rgb) {
+    return "#" + rgb.map(function (v) { return ("0" + Math.round(Math.max(0,Math.min(255,v))).toString(16)).slice(-2); }).join("");
+  }
+  function hsvRGB(h,s,v) {
+    var n = h * 6, i = Math.floor(n) % 6, f = n - Math.floor(n);
+    var p = v * (1-s), q = v * (1-f*s), t = v * (1-(1-f)*s);
+    return [[v,t,p],[q,v,p],[p,v,t],[p,q,v],[t,p,v],[v,p,q]][i].map(function (x) { return x*255; });
+  }
+  function colorEditor(parent, initial, change, label, inline) {
+    var row = document.createElement("div"), swatch = document.createElement("button"), input = document.createElement("input");
+    var picker = document.createElement("div"), current = initial, canvas, ctx, brightness = 1, hue = 0, saturation = 0, syncPicker;
+    row.className = "color-entry"; swatch.type = "button"; swatch.className = "color-swatch";
+    swatch.setAttribute("aria-label", "Choose " + label + " color"); swatch.style.backgroundColor = current;
+    input.type = "text"; input.maxLength = 7; input.value = current; input.setAttribute("aria-label", label + " hex color");
+    picker.className = "color-picker"; picker.hidden = true;
+    function preview(hex, commit) {
+      current = hex; input.value = hex; swatch.style.backgroundColor = hex;
+      if (commit) change(hex);
+    }
+    input.addEventListener("change", function () {
+      if (/^#[0-9a-f]{6}$/i.test(input.value)) {
+        preview(input.value, true); if (syncPicker) syncPicker();
+      } else input.value = current;
+    });
+    var initialized = false;
+    swatch.addEventListener("click", function () {
+      picker.hidden = !picker.hidden;
+      if (!initialized) { initialized = true; initPicker(); }
+    });
+    row.appendChild(swatch); row.appendChild(input); parent.appendChild(row); parent.appendChild(picker);
+    if (inline) {
+      swatch.disabled = true;
+      swatch.setAttribute("aria-label", "Selected color");
+      picker.hidden = false; initialized = true; initPicker();
+    }
+    return function (hex) { preview(hex, true); if (syncPicker) syncPicker(); };
+    function initPicker() {
+    try { canvas = document.createElement("canvas"); canvas.width = canvas.height = 128; ctx = canvas.getContext("2d"); } catch (_) {}
+    if (ctx && ctx.createImageData) {
+      canvas.className = "color-wheel"; canvas.setAttribute("aria-label", label + " color spectrum");
+      var image = ctx.createImageData(128,128), x, y;
+      for (y=0;y<128;y++) for (x=0;x<128;x++) {
+        var dx=x-63.5, dy=y-63.5, radius=Math.sqrt(dx*dx+dy*dy), k=(y*128+x)*4;
+        if (radius <= 63.5) {
+          var rgb=hsvRGB((Math.atan2(dy,dx)/(2*Math.PI)+1)%1,radius/63.5,1);
+          image.data[k]=rgb[0]; image.data[k+1]=rgb[1]; image.data[k+2]=rgb[2]; image.data[k+3]=255;
+        }
+      }
+      ctx.putImageData(image,0,0); picker.appendChild(canvas);
+      function pick(event, commit) {
+        var point = event.touches && event.touches.length ? event.touches[0] :
+          event.changedTouches && event.changedTouches.length ? event.changedTouches[0] : event;
+        var rect=canvas.getBoundingClientRect(), width=rect.right-rect.left, height=rect.bottom-rect.top;
+        if (!width || !height) return;
+        var dx=(point.clientX-rect.left)/width*128-64, dy=(point.clientY-rect.top)/height*128-64;
+        var radius=Math.sqrt(dx*dx+dy*dy);
+        hue=(Math.atan2(dy,dx)/(2*Math.PI)+1)%1; saturation=Math.min(1,radius/64);
+        preview(rgbHex(hsvRGB(hue,saturation,brightness)),commit);
+      }
+      canvas.addEventListener("click", function (e) { pick(e,true); });
+      canvas.addEventListener("touchstart", function (e) { e.preventDefault(); pick(e,false); });
+      canvas.addEventListener("touchmove", function (e) { e.preventDefault(); pick(e,false); });
+      canvas.addEventListener("touchend", function (e) { e.preventDefault(); pick(e,true); });
+      var level=document.createElement("input"); level.type="range"; level.min=0; level.max=100; level.value=100;
+      if (level.type !== "range") { level.type="number"; level.step=1; }
+      syncPicker = function () {
+        var rgb=hexRGB(current).map(function (v) { return v/255; });
+        var hi=Math.max.apply(null,rgb), lo=Math.min.apply(null,rgb), d=hi-lo;
+        brightness=hi; saturation=hi ? d/hi : 0;
+        hue=!d ? 0 : hi===rgb[0] ? ((rgb[1]-rgb[2])/d+6)%6/6 :
+          hi===rgb[1] ? ((rgb[2]-rgb[0])/d+2)/6 : ((rgb[0]-rgb[1])/d+4)/6;
+        level.value=Math.round(brightness*100);
+      };
+      syncPicker();
+      level.setAttribute("aria-label","Color brightness");
+      level.addEventListener("input",function () { brightness=Number(level.value)/100; preview(rgbHex(hsvRGB(hue,saturation,brightness)),false); });
+      level.addEventListener("change",function () { brightness=Number(level.value)/100; preview(rgbHex(hsvRGB(hue,saturation,brightness)),true); });
+      picker.appendChild(level);
+    } else {
+      var channels=hexRGB(current), sliders=[];
+      syncPicker = function () {
+        channels=hexRGB(current);
+        sliders.forEach(function (slider,i) { slider.value=channels[i]; });
+      };
+      ["Red","Green","Blue"].forEach(function (channel,i) {
+        var slider=document.createElement("input"); slider.type="range"; slider.min=0; slider.max=255; slider.value=channels[i];
+        if (slider.type !== "range") { slider.type="number"; slider.step=1; }
+        var caption=document.createElement("label"); caption.textContent=channel; picker.appendChild(caption);
+        slider.setAttribute("aria-label",channel); sliders.push(slider);
+        slider.addEventListener("input",function () { channels[i]=Number(slider.value); preview(rgbHex(channels),false); });
+        slider.addEventListener("change",function () { channels[i]=Number(slider.value); preview(rgbHex(channels),true); });
+        picker.appendChild(slider);
+      });
+    }
+    }
+  }
+  var colorView = document.getElementById("lamp-color-view");
+  var colorApply = document.getElementById("lamp-color-apply");
+  var colorCancel = document.getElementById("lamp-color-cancel");
+  function rgbControl(tile) {
+    return (tile.controls || []).filter(function (c) { return c.id === "cap_rgb"; })[0];
+  }
+  function colorSelection() {
+    var card = colorDraft && cardNodes[colorDraft.id];
+    var tile = card && card._tile;
+    var control = tile && tile.revision === colorDraft.revision && rgbControl(tile);
+    return control ? {tile:tile, control:control} : null;
+  }
+  function syncColorPicker() {
+    if (!colorDraft) return;
+    var selected = colorSelection(), reason = "";
+    if (!selected) reason = "Color control changed. Close and open it again.";
+    else if (readOnly) reason = "Read-only preview. Device commands are disabled.";
+    else if (!usable(true)) reason = "Waiting for a live connection.";
+    else if (selected.tile.state === "off") reason = "Turn on the light to change color.";
+    else if (selected.tile.state !== "on" || selected.control.enabled === false) reason = "Light state unavailable.";
+    else if (!colorDraft.selected) reason = "Choose a color to apply.";
+    colorApply.disabled = !!reason;
+    document.getElementById("lamp-color-status").textContent = reason;
+  }
+  function closeColorPicker(restoreFocus) {
+    if (!colorDraft) return;
+    var origin = colorDraft.origin;
+    colorDraft = null; colorView.hidden = true;
+    document.getElementById("lamp-color-picker").textContent = "";
+    document.getElementById("lamp-color-presets").textContent = "";
+    if (restoreFocus) { paint(); if (grid.contains(origin)) origin.focus(); }
+  }
+  function openColorPicker(card, swatch) {
+    if (editOrder || asleep || colorDraft) return;
+    var tile = card._tile, control = rgbControl(tile);
+    if (!control) return;
+    colorDraft = {id:tile.id, revision:tile.revision, origin:swatch, value:control.value, selected:false};
+    document.getElementById("lamp-color-title").textContent = tile.name + " color";
+    var setColor = colorEditor(document.getElementById("lamp-color-picker"), control.value || "#ffffff",
+      function (value) { if (colorDraft) { colorDraft.value = value; colorDraft.selected = true; syncColorPicker(); } },
+      tile.name, true);
+    [["Red","#ff3b30"],["Green","#34c759"],["Blue","#3478f6"],["Warm","#ffb86b"],["White","#ffffff"]].forEach(function (preset) {
+      var b = document.createElement("button"); b.type = "button"; b.textContent = preset[0];
+      b.style.backgroundColor = preset[1]; b.style.color = "#111";
+      b.addEventListener("click", function () { setColor(preset[1]); });
+      document.getElementById("lamp-color-presets").appendChild(b);
+    });
+    colorView.hidden = false; paint(); colorCancel.focus();
+  }
+  colorCancel.addEventListener("click", function () { closeColorPicker(true); });
+  colorApply.addEventListener("click", function () {
+    syncColorPicker();
+    var selected = colorSelection();
+    if (!selected || colorApply.disabled) return;
+    var value = colorDraft.value;
+    closeColorPicker(false); send(selected.tile, "cap_rgb", undefined, undefined, value);
+  });
+  colorView.addEventListener("keydown", function (event) {
+    if (event.keyCode === 27) { event.preventDefault(); closeColorPicker(true); }
+    if (event.keyCode === 9) {
+      var nodes = colorView.querySelectorAll("button:not([disabled]),input:not([disabled])");
+      var first = nodes[0], last = nodes[nodes.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    }
+  });
   function renderSettings() {
     var colors = document.getElementById("color-options"), list = document.getElementById("tile-options");
     colors.textContent = ""; list.textContent = "";
     document.getElementById("click-sound").checked = settings.sound;
+    clockFormat.value = settings.clockFormat;
     colorFields.forEach(function (field) {
-      var label = document.createElement("label"), input = document.createElement("input");
-      label.className = "setting-row"; label.textContent = field[0];
-      input.type = "text"; input.maxLength = 7; input.spellcheck = false;
-      input.setAttribute("autocapitalize","off"); input.placeholder = "#RRGGBB"; input.value = colorValue(field);
-      input.addEventListener("change", function () {
-        if (/^#[0-9a-f]{6}$/i.test(input.value)) { settings.colors[field[1]] = input.value; saveSettings(); }
-        else input.value = colorValue(field);
-      });
-      label.appendChild(input); colors.appendChild(label);
+      var label = document.createElement("div"); label.textContent = field[0]; colors.appendChild(label);
+      colorEditor(label, colorValue(field), function (value) {
+        settings.colors[field[1]] = value; saveSettings();
+      }, field[0]);
     });
-    var ordered = orderedTiles().filter(function (tile) { return tile.kind !== "sensor"; });
+    var ordered = orderedTiles();
     if (!ordered.length) list.textContent = "Waiting for Home Assistant…";
     ordered.forEach(function (tile, index) {
       var box = document.createElement("div"), row = document.createElement("div"), input = document.createElement("input");
@@ -329,38 +712,80 @@ body { color: var(--text-color); }
         var choice = settings.tiles[tile.id] = tileSetting(tile);
         choice.hidden = !checked; saveSettings();
       });
+      var expand = document.createElement("button"), details = document.createElement("div"), built = false;
+      expand.type = "button"; expand.textContent = "Customize";
+      expand.setAttribute("aria-expanded", "false"); details.hidden = true;
+      expand.addEventListener("click", function () {
+        if (!built) { built = true; buildDetails(); }
+        details.hidden = !details.hidden; expand.setAttribute("aria-expanded", String(!details.hidden));
+      });
+      box.appendChild(expand); box.appendChild(details);
+      function buildDetails() {
+      var iconBox = document.createElement("div");
+      iconBox.textContent = "Tile icon"; details.appendChild(iconBox);
+      iconSelect(iconBox, tileSetting(tile).icon || icons[tile.kind] || "●", function (value) {
+        var choice = settings.tiles[tile.id] = tileSetting(tile); choice.icon = value; saveSettings();
+      }, tile.name + " tile icon");
+      colorEditor(iconBox, tileSetting(tile).iconColor || colorValue(colorFields[2]), function (value) {
+        var choice = settings.tiles[tile.id] = tileSetting(tile); choice.iconColor = value; saveSettings();
+      }, tile.name + " tile icon");
       var actions = tile.actions.map(function (action) { return action.id; });
+      (tile.controls || []).forEach(function (control) { actions.push(control.id); });
       if (tile.brightnessConfigured && actions.indexOf("brightness") === -1) actions.push("brightness");
       if (actions.filter(function (action) { return action !== "brightness"; }).length > 1) {
-        optionCheckbox(box, "Reverse buttons", !!tileSetting(tile).reverse, function (checked) {
+        optionCheckbox(details, "Reverse buttons", !!tileSetting(tile).reverse, function (checked) {
           var choice = settings.tiles[tile.id] = tileSetting(tile);
           choice.reverse = checked; saveSettings();
         });
       }
       actions.forEach(function (action) {
-        var controls = document.createElement("div");
+        var controls = document.createElement("div"); controls.className = "setting-action-row";
         optionCheckbox(controls, actionLabel(tile, action), !(tileSetting(tile).buttons || {})[action], function (checked) {
           var choice = settings.tiles[tile.id] = tileSetting(tile);
           choice.buttons = choice.buttons || {}; choice.buttons[action] = !checked; saveSettings();
         });
         if (action !== "brightness") {
-          var field = document.createElement("input");
-          field.className = "setting-button-label"; field.type = "text"; field.maxLength = 16;
-          field.placeholder = "Button label";
-          field.setAttribute("aria-label", tile.name + " " + actionLabel(tile, action) + " button label");
-          field.value = (tileSetting(tile).labels || {})[action] || "";
-          field.addEventListener("change", function () {
-            var choice = settings.tiles[tile.id] = tileSetting(tile);
-            choice.labels = choice.labels || {}; choice.labels[action] = field.value.trim(); saveSettings();
+          var choice = settings.tiles[tile.id] = tileSetting(tile);
+          choice.presentation = choice.presentation || {};
+          var presentation = choice.presentation[action] || {
+            mode:(choice.labels || {})[action] ? "custom" : "default"
+          };
+          choice.presentation[action] = presentation;
+          var mode = document.createElement("select");
+          mode.setAttribute("aria-label", tile.name + " " + actionLabel(tile, action) + " presentation");
+          [["default","Default"],["custom","Custom label"],["icon","Icon only"]].forEach(function (entry) {
+            var opt = document.createElement("option"); opt.value = entry[0]; opt.textContent = entry[1]; mode.appendChild(opt);
           });
-          controls.appendChild(field);
+          mode.value = presentation.mode || "default"; controls.appendChild(mode);
+          var custom = document.createElement("div"); controls.appendChild(custom);
+          function drawPresentation() {
+            custom.textContent = "";
+            if (mode.value === "custom") {
+              var field = document.createElement("input"); field.type = "text"; field.maxLength = 32;
+              field.placeholder = "Button label"; field.value = presentation.label || (choice.labels || {})[action] || "";
+              field.setAttribute("aria-label", "Button label");
+              field.addEventListener("change", function () { presentation.label = field.value.trim(); saveSettings(); });
+              custom.appendChild(field);
+            } else if (mode.value === "icon") {
+              iconSelect(custom, presentation.icon || "●", function (value) { presentation.icon=value; saveSettings(); }, "Button icon");
+              colorEditor(custom, presentation.color || "#ffffff", function (value) {
+                presentation.color=value; saveSettings();
+              }, "Button icon");
+            }
+          }
+          mode.addEventListener("change", function () { presentation.mode=mode.value; drawPresentation(); saveSettings(); });
+          drawPresentation();
         }
-        box.appendChild(controls);
+        details.appendChild(controls);
       });
+      }
       list.appendChild(box);
     });
   }
-  document.getElementById("settings-open").addEventListener("click", function () { renderSettings(); settingsView.hidden = false; });
+  document.getElementById("settings-open").addEventListener("click", function () {
+    if (editOrder || colorDraft) return;
+    renderSettings(); settingsView.hidden = false;
+  });
   document.getElementById("settings-close").addEventListener("click", function () { settingsView.hidden = true; });
   document.getElementById("click-sound").addEventListener("change", function () { settings.sound = this.checked; saveSettings(); });
   document.getElementById("settings-reset").addEventListener("click", function () {
@@ -374,7 +799,9 @@ body { color: var(--text-color); }
       var Audio = window.AudioContext || window.webkitAudioContext;
       if (!Audio) return;
       audio = audio || new Audio();
-      if (audio.state === "suspended" && audio.resume) audio.resume().catch(function () {});
+      if (audio.state === "suspended" && audio.resume) {
+        var resumed = audio.resume(); if (resumed && resumed.catch) resumed.catch(function () {});
+      }
       var note = audio.createOscillator(), level = audio.createGain(), start = audio.currentTime;
       note.type = "triangle";
       note.frequency.setValueAtTime(850, start);
@@ -387,81 +814,197 @@ body { color: var(--text-color); }
   }
 
   function request(method, url, body, done) {
-    var xhr = new XMLHttpRequest(), completed = false;
-    function finish(error, result) { if (!completed) { completed = true; done(error, result); } }
-    xhr.open(method, url, true);
-    xhr.timeout = 15000;
-    xhr.onload = function () {
+    var xhr = new XMLHttpRequest(), completed = false, watchdog;
+    function finish(error, result) {
+      if (!completed) { completed = true; clearTimeout(watchdog); done(error, result); }
+    }
+    function receive() {
+      if (completed) return;
       var result;
       try { result = JSON.parse(xhr.responseText); } catch (_) {}
       if (xhr.status === 200 && result) finish(null, result);
       else finish((result && result.error) || "Could not reach the panel.");
-    };
-    xhr.onerror = xhr.ontimeout = function () { finish("Connection lost. Check the state before retrying."); };
+    }
+    xhr.open(method, url, true);
+    try { xhr.timeout = 15000; } catch (_) {}
+    xhr.onload = receive;
+    xhr.onreadystatechange = function () { if (xhr.readyState === 4) receive(); };
+    xhr.onerror = xhr.ontimeout = xhr.onabort = function () { finish("Connection lost. Check the state before retrying."); };
+    watchdog = setTimeout(function () { finish("Request timed out. Check the state before retrying."); xhr.abort(); }, 16000);
     if (body) {
       xhr.setRequestHeader("Content-Type", "application/json");
       xhr.setRequestHeader("X-Panel-Request", "1");
     }
-    xhr.send(body ? JSON.stringify(body) : null);
+    try { xhr.send(body ? JSON.stringify(body) : null); }
+    catch (_) { finish("Connection lost. Check the state before retrying."); }
     return xhr;
   }
-  function requestId() {
-    var bytes = new Uint8Array(16), result = "", i;
-    window.crypto.getRandomValues(bytes);
-    for (i = 0; i < bytes.length; i++) result += ("0" + bytes[i].toString(16)).slice(-2);
-    return result;
-  }
   function stateLabel(tile) {
-    var computer = ["pc", "wake", "sensor"].indexOf(tile.kind) !== -1;
+    var computer = ["pc", "wake"].indexOf(tile.kind) !== -1 || !!tile.status_role || tile.device_class === "connectivity";
     return ({on:computer ? "Online" : "On", off:computer ? "Offline" : "Off",
       stale_on:"Online · stale", stale_off:"Offline · stale", ready:"Ready",
-      pending:"Pending", unavailable:"Unavailable", unknown:"Unverified", standby:"Standby",
+      private:"Private", pending:"Pending", unavailable:"Unavailable", unknown:"Unverified", standby:"Standby",
       idle:"On", playing:"Playing", paused:"Paused", buffering:"Buffering"})[tile.state] || tile.state;
   }
   function powerKind(tile) { return ["pc", "wake", "outlet"].indexOf(tile.kind) !== -1; }
-  function appendActions(container, tile, choice, enabledOnly) {
+  function buttonFace(button, tile, choice, id, fallback) {
+    button.textContent = "";
+    var presentation = (choice.presentation || {})[id] || {};
+    if (presentation.mode === "icon") {
+      var icon = document.createElement("span"); icon.className = "action-icon";
+      icon.textContent = presentation.icon || "●"; icon.style.color = presentation.color || "#ffffff";
+      icon.setAttribute("aria-hidden", "true"); button.appendChild(icon);
+    } else {
+      button.textContent = presentation.mode === "custom" ? (presentation.label || (choice.labels || {})[id] || fallback) :
+        presentation.mode === "default" ? fallback : ((choice.labels || {})[id] || fallback);
+    }
+    button.setAttribute("aria-label", tile.name + " · " + fallback);
+    button.title = fallback;
+  }
+  function usable(inPicker) {
+    return !sending && !readOnly && !resync && connectionReady && !asleep &&
+      !editOrder && (!colorDraft || inPicker);
+  }
+  function bindSync(card, fn) { card._sync.push(fn); }
+  function appendActions(container, tile, choice, enabledOnly, card) {
     var displayed = tile.actions.slice();
     if (choice.reverse) displayed.reverse();
     displayed.forEach(function (action) {
       if (action.id === "brightness" || (choice.buttons || {})[action.id] || (enabledOnly && !action.enabled)) return;
-      var select = null;
-      if (action.id === "source" && action.enabled) {
+      var select = null, button = document.createElement("button");
+      if (action.id === "source" && action.sources && action.sources.length) {
         select = document.createElement("select");
         select.setAttribute("aria-label", tile.name + " source");
         action.sources.forEach(function (source) {
-          var option = document.createElement("option");
-          option.textContent = source; option.value = source; select.appendChild(option);
+          var option = document.createElement("option"); option.textContent = source; option.value = source; select.appendChild(option);
         });
         container.appendChild(select);
       }
-      var button = document.createElement("button");
       button.type = "button";
-      var actualLabel = actionLabel(tile, action.id);
-      button.textContent = (choice.labels || {})[action.id] || actualLabel;
-      button.setAttribute("aria-label", tile.name + " · " + actualLabel);
-      var toggle = ["light", "switch", "automation", "outlet"].indexOf(tile.kind) !== -1;
-      var current = toggle && tile.state === action.id;
-      if (toggle && (action.id === "on" || action.id === "off")) button.setAttribute("aria-pressed", current);
-      button.disabled = sending || !action.enabled || current || (resync && powerKind(tile));
-      button.addEventListener("click", function () { send(tile, action.id, select ? select.value : undefined); });
+      var face = actionLabel(tile, action.id);
+      buttonFace(button, tile, choice, action.id, face);
+      function sync() {
+        var t = card._tile, a = t.actions.filter(function (v) { return v.id === action.id; })[0];
+        var label = actionLabel(t, action.id);
+        if (label !== face) { face = label; buttonFace(button, t, choice, action.id, label); }
+        var toggle = ["light","switch","automation","outlet"].indexOf(t.kind) !== -1;
+        var current = toggle && t.state === action.id;
+        if (toggle && (action.id === "on" || action.id === "off")) button.setAttribute("aria-pressed", current);
+        button.disabled = !usable() || !a || !a.enabled || current;
+        if (select) select.disabled = !usable() || !a || !a.enabled;
+      }
+      bindSync(card, sync); sync();
+      button.addEventListener("click", function () {
+        if (!button.disabled) send(card._tile, action.id, select ? select.value : undefined);
+      });
       container.appendChild(button);
     });
   }
-  function paintTV() {
-    var tv = tiles.filter(function (tile) { return tile.kind === "media" && tile.id === "tv"; })[0];
-    var choice = tv ? tileSetting(tv) : {};
-    tvOpen.hidden = !tv || !!choice.hidden;
-    if (tvOpen.hidden) { tvView.hidden = true; return; }
-    document.getElementById("tv-label").textContent = choice.name || tv.name;
-    document.getElementById("tv-title").textContent = choice.name || tv.name;
-    document.getElementById("tv-badge").textContent = stateLabel(tv);
-    document.getElementById("tv-state").textContent = stateLabel(tv);
-    var controls = document.getElementById("tv-controls");
-    controls.textContent = "";
-    appendActions(controls, tv, choice, true);
+  function appendControls(card, tile, choice) {
+    (tile.controls || []).forEach(function (control) {
+      if ((choice.buttons || {})[control.id]) return;
+      var box = document.createElement("div"), input, button = document.createElement("button"), dirty = false, submitted;
+      box.className = "cap-control";
+      button.type = "button"; buttonFace(button, tile, choice, control.id, control.label);
+      function current() { return (card._tile.controls || []).filter(function (v) { return v.id === control.id; })[0]; }
+      function submit(value) {
+        if (!usable() || !current()) return;
+        submitted = JSON.stringify(value);
+        if (!send(card._tile, control.id, undefined, undefined, value, function () {
+          dirty = false; submitted = undefined; sync();
+        })) { submitted = undefined; }
+      }
+      function label() { var l = document.createElement("label"); l.textContent = control.label; box.appendChild(l); }
+      function mark() { dirty = true; submitted = undefined; }
+      function sync() {
+        var c = current(); button.disabled = !usable() || !c;
+        if (c && submitted !== undefined && JSON.stringify(c.value) === submitted) { dirty = false; submitted = undefined; }
+        if (input) {
+          input.disabled = !usable() || !c;
+          if (c && !dirty && (control.type === "number" || document.activeElement !== input) &&
+              !control.requires_code && c.value !== null && c.value !== undefined) input.value = c.value;
+        }
+        if (control.type === "boolean" && c) button.setAttribute("aria-pressed", !!c.value);
+      }
+      if (control.id === "cap_rgb") {
+        var swatch = document.createElement("button");
+        swatch.type = "button"; swatch.className = "lamp-swatch tile-control-button";
+        swatch.addEventListener("click", function () { openColorPicker(card, swatch); });
+        bindSync(card, function () {
+          var live = current(), actual = !resync && live && live.value;
+          swatch.style.backgroundColor = actual || "";
+          setClass(swatch, "neutral", !actual);
+          swatch.disabled = !!editOrder || !!colorDraft || asleep;
+          swatch.setAttribute("aria-label", card._tile.name + " color. " +
+            (actual ? "Reported color" : "No active RGB color"));
+        });
+        box.appendChild(swatch); card.appendChild(box); return;
+      }
+      if (control.type === "button") {
+        if (control.requires_code) {
+          input = document.createElement("input"); input.type = "password"; input.autocomplete = "off";
+          input.placeholder = "Access code"; input.maxLength = 64;
+          input.setAttribute("aria-label", tile.name + " " + control.label + " code"); box.appendChild(input);
+        }
+        button.addEventListener("click", function () {
+          if (control.requires_code && !input.value) { input.focus(); return; }
+          var code = control.requires_code ? input.value : null;
+          if (input) input.value = "";
+          submit(code);
+        }); box.appendChild(button);
+      } else if (control.type === "boolean") {
+        button.addEventListener("click", function () { if (current()) submit(!current().value); }); box.appendChild(button);
+      } else if (control.type === "range") {
+        var ranges = [];
+        ["Low","High"].forEach(function (name, i) {
+          var caption = document.createElement("label"), r = document.createElement("input");
+          caption.textContent = control.label + " - " + name; r.type = "number";
+          r.min = control.min; r.max = control.max; r.step = control.step;
+          r.value = control.value && control.value[i] !== null ? control.value[i] : (i ? control.max : control.min);
+          r.addEventListener("input", mark); r.addEventListener("change", mark);
+          ranges.push(r); box.appendChild(caption); box.appendChild(r);
+        });
+        button.addEventListener("click", function () { submit(ranges.map(function (r) { return Number(r.value); })); });
+        box.appendChild(button);
+        bindSync(card, function () { ranges.forEach(function (r, i) {
+          r.disabled = !usable() || !current();
+          if (!dirty && current() && current().value && current().value[i] !== null && document.activeElement !== r) r.value = current().value[i];
+        }); });
+      } else if (control.type === "number") {
+        label(); input = document.createElement("input"); input.type = "range";
+        var hasRange = input.type === "range"; if (!hasRange) input.type = "number";
+        input.min = control.min; input.max = control.max; input.step = control.step;
+        input.value = control.value === null || control.value === undefined ? control.min : control.value;
+        input.setAttribute("aria-label", tile.name + " " + control.label);
+        input.addEventListener("input", mark);
+        input.addEventListener("change", function () { mark(); if (hasRange && input.value !== "") submit(Number(input.value)); });
+        if (hasRange) input.addEventListener("blur", function () { if (!sending) { dirty = false; sync(); } });
+        box.appendChild(input);
+        if (!hasRange) { buttonFace(button, tile, choice, control.id, "Apply"); button.addEventListener("click", function () { if (input.value !== "") submit(Number(input.value)); }); box.appendChild(button); }
+      } else {
+        label();
+        if (control.type === "select") {
+          input = document.createElement("select");
+          control.options.forEach(function (value) {
+            var opt = document.createElement("option"); opt.value = value; opt.textContent = value; input.appendChild(opt);
+          });
+        } else {
+          input = document.createElement("input"); input.type = "text";
+          if (control.type === "color") input.placeholder = "#RRGGBB";
+          if (control.type === "datetime") input.placeholder = "YYYY-MM-DD HH:MM:SS";
+          if (control.type === "date") input.placeholder = "YYYY-MM-DD";
+          if (control.type === "time") input.placeholder = "HH:MM:SS";
+        }
+        input.setAttribute("aria-label", tile.name + " " + control.label);
+        if (control.value !== null && control.value !== undefined) input.value = control.value;
+        input.addEventListener("input", mark); input.addEventListener("change", mark);
+        button.addEventListener("click", function () { submit(input.value); });
+        box.appendChild(input); box.appendChild(button);
+      }
+      button.className += " tile-control-button";
+      bindSync(card, sync); card.appendChild(box); sync();
+    });
   }
-  tvOpen.addEventListener("click", function () { tvView.hidden = false; });
-  document.getElementById("tv-close").addEventListener("click", function () { tvView.hidden = true; });
   function paintStatus(id, role, kind) {
     var badge = document.getElementById(id);
     var tile = tiles.filter(function (item) { return item.status_role === role; })[0] ||
@@ -472,201 +1015,554 @@ body { color: var(--text-color); }
       tile.state === "pending" ? "Pending" : "Unverified";
     badge.textContent = (tileSetting(tile).name || tile.name) + " · " + label;
   }
-  function paint() {
-    if (dragging) return;
-    grid.textContent = "";
-    paintStatus("pc-status", "computer", "pc");
-    paintStatus("homelab-status", "server", "wake");
-    paintTV();
-    var groups = Object.create(null);
-    orderedTiles().forEach(function (tile) {
-      if (tile.kind === "media" && tile.id === "tv") return;
-      var choice = tileSetting(tile);
-      if (choice.hidden) return;
-      var hiddenButtons = choice.buttons || {};
-      var section = groups[tile.group];
-      if (!section) {
-        if (tile.group !== "Other") {
-          var heading = document.createElement("h2");
-          heading.textContent = tile.group;
-          grid.appendChild(heading);
-        }
-        section = document.createElement("div");
-        section.className = "grid";
-        grid.appendChild(section);
-        groups[tile.group] = section;
-      }
-      var card = document.createElement("div");
-      card.className = "tile " + tile.kind + (tile.state === "on" || tile.state === "playing" ? " on" : "");
-      var name = document.createElement("strong"), state = document.createElement("span");
-      if (icons[tile.kind]) {
-        var icon = document.createElement("span");
-        icon.className = "tile-icon"; icon.textContent = icons[tile.kind];
-        icon.setAttribute("aria-hidden", "true"); name.appendChild(icon);
-      }
-      name.appendChild(document.createTextNode(choice.name || tile.name));
-      name.title = choice.name || tile.name;
-      state.className = "state";
-      state.textContent = resync && powerKind(tile) ? "Checking status…" : (tile.reason || stateLabel(tile));
-      if (tile.reason) card.title = tile.reason;
-      card.appendChild(name); card.appendChild(state);
-      var actions = document.createElement("div");
-      actions.className = "actions";
-      appendActions(actions, tile, choice, false);
-      card.appendChild(actions);
-      if (typeof tile.brightness === "number" && !hiddenButtons.brightness) {
-        var slider = document.createElement("input");
-        slider.type = "range";
-        slider.className = "brightness";
-        slider.min = 1; slider.max = 100; slider.value = tile.brightness;
-        slider.disabled = sending;
-        slider.setAttribute("aria-label", tile.name + " brightness");
-        slider.addEventListener("touchstart", function () { dragging = true; });
-        slider.addEventListener("mousedown", function () { dragging = true; });
-        slider.addEventListener("change", function () {
-          dragging = false;
-          send(tile, "brightness", undefined, Number(slider.value));
-        });
-        card.appendChild(slider);
-      }
-      section.appendChild(card);
-    });
+  var cardNodes = Object.create(null), groupNodes = Object.create(null), orderSignature = "";
+  var layoutTools = document.getElementById("layout-tools");
+  var layoutDone = document.getElementById("layout-done");
+  function openLayout() {
+    if (sending || editOrder) return;
+    var ordered = orderedTiles().map(function (tile) { return tile.id; });
+    editOrder = ordered.concat(settings.order.filter(function (id) { return ordered.indexOf(id) < 0; }));
+    editSizes = Object.create(null);
+    Object.keys(settings.sizes).forEach(function (id) { editSizes[id] = normalizedSize(settings.sizes[id]); });
+    settingsView.hidden = true; layoutTools.hidden = false;
+    setClass(grid, "editing-layout", true); paint(); scheduleLayout(); layoutDone.focus();
   }
-  function refresh() {
-    if (asleep || document.hidden || stateRequest || sending || dragging) return;
-    var current = request("GET", "api/state", null, function (error, data) {
-      if (stateRequest !== current) return;
-      stateRequest = null;
-      if (asleep || sending || dragging) return;
-      var wasResyncing = resync;
-      resync = false;
-      var haStatus = document.getElementById("ha-status");
-      if (error) {
-        status.textContent = "Connection lost";
-        haStatus.textContent = "Home Assistant · Unverified";
-        tiles = [];
-        snapshot = "";
-        paint();
+  function closeLayout(save, restoreFocus) {
+    if (!editOrder) return;
+    cancelDrag();
+    if (save) { settings.order = editOrder; settings.sizes = editSizes; persistSettings(); }
+    editOrder = null; editSizes = null; layoutTools.hidden = true;
+    Object.keys(cardNodes).forEach(function (id) { cardNodes[id].syncResize(); });
+    setClass(grid, "editing-layout", false); paint(); scheduleLayout();
+    if (restoreFocus) document.getElementById("settings-open").focus();
+  }
+  document.getElementById("layout-open").addEventListener("click", openLayout);
+  layoutDone.addEventListener("click", function () { closeLayout(true, true); });
+  document.getElementById("layout-cancel").addEventListener("click", function () { closeLayout(false, true); });
+  function layoutPeers(group) {
+    return orderedTiles().filter(function (tile) {
+      return tile.group === group && !tileSetting(tile).hidden;
+    }).map(function (tile) { return tile.id; });
+  }
+  function moveTile(id, target) {
+    if (!editOrder || id === target || !cardNodes[id]) return;
+    var tile = cardNodes[id]._tile, peers = layoutPeers(tile.group);
+    var from = peers.indexOf(id), to = peers.indexOf(target), next = peers.slice(), i;
+    if (from < 0 || to < 0) return;
+    next.splice(from, 1); next.splice(to, 0, id);
+    for (i = 0; i < peers.length; i++) {
+      var position = editOrder.indexOf(peers[i]);
+      if (position < 0) { editOrder.push(peers[i]); position = editOrder.length - 1; }
+    }
+    editOrder = editOrder.map(function (entry) {
+      var slot = peers.indexOf(entry); return slot < 0 ? entry : next[slot];
+    });
+    document.getElementById("layout-status").textContent = tile.name + " moved to " + (to + 1) + " of " + peers.length + ".";
+    paint(); scheduleLayout();
+  }
+  function dragTarget(point) {
+    if (!drag || !cardNodes[drag.id]) return null;
+    var group = cardNodes[drag.id]._tile.group, ids = layoutPeers(group), i;
+    for (i = 0; i < ids.length; i++) {
+      var card = cardNodes[ids[i]], rect = card.getBoundingClientRect();
+      if (point.clientX >= rect.left && point.clientX <= rect.right &&
+          point.clientY >= rect.top && point.clientY <= rect.bottom) return ids[i];
+    }
+    return null;
+  }
+  function showDropTarget() {
+    if (!drag || !drag.active) return;
+    var target = dragTarget(drag.point);
+    if (drag.target && cardNodes[drag.target]) setClass(cardNodes[drag.target], "drop-target", false);
+    drag.target = target;
+    if (target && target !== drag.id) setClass(cardNodes[target], "drop-target", true);
+  }
+  function dragPoint(event) { return event.changedTouches ? event.changedTouches[0] : event; }
+  function startDrag(event, id) {
+    if (!editOrder || drag || (event.type === "mousedown" && event.button !== 0) ||
+        (event.touches && event.touches.length !== 1)) return false;
+    var point = dragPoint(event);
+    if (!point) return false;
+    drag = {id:id, touch:event.type === "touchstart", identifier:point.identifier,
+      x:point.clientX, y:point.clientY, point:point, active:false};
+    return true;
+  }
+  function updateDrag(event) {
+    var point = dragPoint(event);
+    if (!drag || !point || drag.touch !== !!event.changedTouches ||
+        (drag.touch && point.identifier !== drag.identifier)) return;
+    if (!drag.active && Math.abs(point.clientX - drag.x) + Math.abs(point.clientY - drag.y) < 9) return;
+    if (event.cancelable !== false) event.preventDefault();
+    if (drag.resize) {
+      drag.active = true;
+      var dx = point.clientX - drag.x, dy = point.clientY - drag.y;
+      var width = drag.size.width;
+      if (drag.columns > 1 && Math.abs(dx) >= drag.step / 2) {
+        width = Math.max(1, Math.min(3, drag.columns, Math.min(width, drag.columns) + Math.round(dx / drag.step)));
       }
-      else {
-        demo = data.demo;
-        if (demo) { var setupLink = document.querySelector('a[href="setup/"]'); if (setupLink) setupLink.href = "../setup/"; }
-        cameraOpen.hidden = !data.camera;
-        var newSnapshot = JSON.stringify(data.tiles);
-        if (wasResyncing || snapshot !== newSnapshot) {
-          tiles = data.tiles;
-          snapshot = newSnapshot;
-          paint();
+      var delta = Math.round(dy / (24 * drag.scale)) * 24;
+      var height = delta ? Math.max(76, Math.min(640, Math.round(drag.height + delta))) : drag.size.height;
+      setTileSize(drag.id, {width:width, height:height});
+      return;
+    }
+    if (!drag.active) {
+      drag.active = true; setClass(cardNodes[drag.id], "drag-source", true);
+      drag.scroll = setInterval(function () {
+        var edge = 42, y = drag.point.clientY, height = window.innerHeight || document.documentElement.clientHeight;
+        if (y < edge || y > height - edge) { window.scrollBy(0, y < edge ? -14 : 14); showDropTarget(); }
+      }, 40);
+    }
+    drag.point = point; showDropTarget();
+  }
+  function cancelDrag(keepResize) {
+    if (!drag) return;
+    clearInterval(drag.scroll);
+    if (drag.active) lastDrag = Date.now();
+    if (drag.resize && drag.active && keepResize !== true && editSizes) setTileSize(drag.id, drag.size);
+    if (cardNodes[drag.id]) setClass(cardNodes[drag.id], "drag-source", false);
+    if (drag.target && cardNodes[drag.target]) setClass(cardNodes[drag.target], "drop-target", false);
+    drag = null;
+  }
+  function dropTile(event) {
+    var point = dragPoint(event);
+    if (!drag || !point || drag.touch !== !!event.changedTouches ||
+        (drag.touch && point.identifier !== drag.identifier)) return;
+    if (drag.resize) {
+      if (drag.active && event.cancelable !== false) event.preventDefault();
+      cancelDrag(true); return;
+    }
+    var id = drag.id, target = drag.active && dragTarget(point);
+    if (drag.active && event.cancelable !== false) event.preventDefault();
+    cancelDrag();
+    if (target) moveTile(id, target);
+  }
+  document.addEventListener("mousemove", updateDrag);
+  document.addEventListener("mouseup", dropTile);
+  var touchOptions = false;
+  try {
+    var passiveTest = Object.defineProperty({}, "passive", {get:function () {
+      touchOptions = {passive:false}; return false;
+    }});
+    var emptyListener = function () {};
+    window.addEventListener("panel-passive-test", emptyListener, passiveTest);
+    window.removeEventListener("panel-passive-test", emptyListener, passiveTest);
+  } catch (_) {}
+  document.addEventListener("touchmove", updateDrag, touchOptions);
+  document.addEventListener("touchend", dropTile, touchOptions);
+  document.addEventListener("touchcancel", cancelDrag);
+  window.addEventListener("blur", cancelDrag);
+  window.addEventListener("resize", cancelDrag);
+  window.addEventListener("orientationchange", cancelDrag);
+  function setTileSize(id, size) {
+    if (!editSizes) return;
+    var normalized = normalizedSize(size);
+    if (normalized.width === 1 && !normalized.height) delete editSizes[id];
+    else editSizes[id] = normalized;
+    var card = cardNodes[id];
+    if (card && card.syncResize) card.syncResize();
+    scheduleLayout();
+  }
+  function attachTileResizer(card, tile) {
+    var box = document.createElement("div"), panel = document.createElement("div");
+    var handle = document.createElement("button"), width = document.createElement("select");
+    var height = document.createElement("input"), reset = document.createElement("button");
+    box.className = "tile-resize"; panel.className = "tile-resize-panel"; panel.hidden = true;
+    handle.type = "button"; handle.className = "resize-handle"; handle.textContent = "↘";
+    handle.setAttribute("aria-label", "Resize " + tile.name); handle.setAttribute("aria-expanded", "false");
+    handle.title = "Drag to resize or tap for size options";
+    handle.addEventListener("click", function () {
+      if (!editSizes) return;
+      panel.hidden = !panel.hidden;
+      handle.setAttribute("aria-expanded", !panel.hidden);
+      card.syncResize();
+    });
+    function startResize(event) {
+      if (!card._layoutStep) return;
+      if (!startDrag(event, tile.id)) return;
+      drag.resize = true; drag.size = tileSizeFor(tile.id);
+      drag.scale = settings.tileSize / 100; drag.step = card._layoutStep; drag.columns = card._layoutColumns;
+      drag.height = drag.size.height || card.offsetHeight / drag.scale;
+    }
+    handle.addEventListener("mousedown", startResize); handle.addEventListener("touchstart", startResize);
+    [1, 2, 3].forEach(function (columns) {
+      var option = document.createElement("option"); option.value = columns;
+      option.textContent = columns + (columns === 1 ? " column" : " columns"); width.appendChild(option);
+    });
+    width.setAttribute("aria-label", tile.name + " width");
+    width.addEventListener("change", function () {
+      setTileSize(tile.id, {width:Number(width.value), height:tileSizeFor(tile.id).height});
+    });
+    height.type = "number"; height.min = 76; height.max = 640; height.step = 1;
+    height.placeholder = "Auto"; height.setAttribute("aria-label", tile.name + " height");
+    height.addEventListener("change", function () {
+      var value = Number(height.value);
+      setTileSize(tile.id, {width:tileSizeFor(tile.id).width, height:value ? Math.min(640, Math.max(76,value)) : 0});
+    });
+    function addField(label, field) {
+      var caption = document.createElement("label"); caption.textContent = label;
+      caption.appendChild(field); panel.appendChild(caption);
+    }
+    addField("Width ", width); addField("Minimum height (px at 100%)", height);
+    reset.type = "button"; reset.textContent = "Reset size";
+    reset.addEventListener("click", function () { setTileSize(tile.id, null); });
+    panel.appendChild(reset); box.appendChild(handle); box.appendChild(panel); card.appendChild(box);
+    card.syncResize = function () {
+      if (!editSizes) { panel.hidden = true; handle.setAttribute("aria-expanded","false"); }
+      var size = tileSizeFor(tile.id);
+      width.value = size.width; height.value = size.height || "";
+      scheduleLayout();
+    };
+  }
+  function attachTileMover(card, tile) {
+    var mover = document.createElement("div"), handle = document.createElement("button");
+    mover.className = "tile-move"; handle.type = "button"; handle.className = "drag-handle";
+    handle.textContent = "↕"; handle.setAttribute("aria-label", "Drag " + tile.name);
+    handle.tabIndex = -1;
+    handle.addEventListener("mousedown", function (e) { startDrag(e, tile.id); });
+    handle.addEventListener("touchstart", function (e) { startDrag(e, tile.id); });
+    mover.appendChild(handle);
+    [-1, 1].forEach(function (step) {
+      var button = document.createElement("button"); button.type = "button";
+      button.textContent = step < 0 ? "↑" : "↓";
+      button.setAttribute("aria-label", "Move " + tile.name + (step < 0 ? " earlier" : " later"));
+      button.addEventListener("click", function () {
+        var peers = layoutPeers(card._tile.group), index = peers.indexOf(tile.id);
+        if (peers[index + step]) {
+          moveTile(tile.id, peers[index + step]);
+          if (button.disabled) layoutDone.focus(); else button.focus();
         }
-        status.textContent = data.demo ? "Demo" : (data.connected ? "● Live" : "Offline");
-        haStatus.textContent = "Home Assistant · " + (data.demo ? "Demo" : (data.connected ? "Online" : "Offline"));
+      });
+      bindSync(card, function () {
+        if (!editOrder) return;
+        var peers = layoutPeers(card._tile.group), index = peers.indexOf(tile.id);
+        button.disabled = !peers[index + step];
+      });
+      mover.appendChild(button);
+    });
+    card.appendChild(mover);
+  }
+  function structure(tile, choice) {
+    return JSON.stringify([tile.kind, tile.name, tile.group, tile.revision, choice,
+      (tile.actions || []).map(function (a) { return [a.id, a.sources || null]; }),
+      (tile.controls || []).map(function (c) { return [c.id,c.type,c.label,c.field,c.min,c.max,c.step,c.options,c.requires_code]; }),
+      typeof tile.brightness === "number", tile.brightnessConfigured]);
+  }
+  function clearCodes(root) {
+    var inputs = root.querySelectorAll('input[type="password"]'), i;
+    for (i = 0; i < inputs.length; i++) inputs[i].value = "";
+  }
+  function makeCard(tile, choice) {
+    var card = document.createElement("div"), name = document.createElement("strong"), state = document.createElement("span");
+    card._tile = tile; card._sync = []; card._state = state;
+    attachTileMover(card, tile);
+    if (choice.icon || icons[tile.kind]) {
+      var icon = document.createElement("span"); icon.className = "tile-icon"; icon.textContent = choice.icon || icons[tile.kind];
+      icon.style.color = choice.iconColor || colorValue(colorFields[2]); icon.setAttribute("aria-hidden", "true"); name.appendChild(icon);
+    }
+    name.appendChild(document.createTextNode(choice.name || tile.name)); name.title = choice.name || tile.name;
+    card.appendChild(name); card.appendChild(state);
+    card._note = document.createElement("small"); card._note.className = "control-note";
+    card._note.hidden = true; card.appendChild(card._note);
+    var actions = document.createElement("div"); actions.className = "actions";
+    appendActions(actions, tile, choice, false, card); card.appendChild(actions);
+    if (typeof tile.brightness === "number" && !(choice.buttons || {}).brightness) {
+      var slider = document.createElement("input"), dirty = false; slider.type = "range";
+      var rangeSupported = slider.type === "range"; if (!rangeSupported) slider.type = "number";
+      slider.className = "brightness"; slider.min = 1; slider.max = 100; slider.step = 1; slider.value = tile.brightness;
+      slider.setAttribute("aria-label", tile.name + " brightness");
+      slider.addEventListener("input", function () { dirty = true; });
+      function syncBrightness() {
+        slider.disabled = !usable() || typeof card._tile.brightness !== "number";
+        if (apply) apply.disabled = slider.disabled;
+        if (!dirty && typeof card._tile.brightness === "number") slider.value = card._tile.brightness;
+      }
+      function submitBrightness() {
+        if (slider.value === "" || !send(card._tile, "brightness", undefined, Number(slider.value), undefined,
+          function () { dirty = false; syncBrightness(); })) { dirty = false; syncBrightness(); }
+      }
+      slider.addEventListener("blur", function () {
+        if (rangeSupported && !sending) { dirty = false; syncBrightness(); }
+      });
+      if (rangeSupported) slider.addEventListener("change", submitBrightness);
+      card.appendChild(slider);
+      var apply;
+      if (!rangeSupported) {
+        apply = document.createElement("button"); apply.type = "button"; apply.className = "tile-control-button";
+        buttonFace(apply, tile, choice, "brightness", "Apply brightness");
+        apply.addEventListener("click", submitBrightness);
+        card.appendChild(apply);
+      }
+      bindSync(card, syncBrightness);
+    }
+    appendControls(card, tile, choice); attachTileResizer(card, tile); return card;
+  }
+  function syncCard(card, tile) {
+    card._tile = tile;
+    var cls = "tile " + tile.kind + (tile.state === "on" || tile.state === "playing" ? " on" : "");
+    if (drag && drag.active && drag.id === tile.id) cls += " drag-source";
+    if (drag && drag.active && drag.target === tile.id && drag.id !== tile.id) cls += " drop-target";
+    if (card.className !== cls) card.className = cls;
+    var state = card._state, value = stateLabel(tile), stateClass = "state";
+    if ((tile.kind === "sensor" || tile.kind === "entity") && ["unknown","unavailable","private"].indexOf(tile.state) < 0) {
+      if (tile.unit) value += (tile.unit === "%" ? "" : " ") + tile.unit;
+      if (tile.device_class === "battery" && tile.unit === "%" && /^\d+(\.\d+)?%$/.test(value)) stateClass += " sensor-value";
+    }
+    state.className = stateClass;
+    var text = resync ? "Last state - unverified" :
+      (tile.kind === "outlet" && tile.reason && tile.state !== "pending" ? value + " - " + tile.reason : (tile.reason || value));
+    var note = tile.control_reason || "";
+    if (!note && !tile.reason && tile.state !== "unknown" && tile.state !== "unavailable" &&
+        tile.actions.length && !tile.actions.some(function (action) { return action.enabled; }) &&
+        !(tile.controls || []).some(function (control) { return control.enabled !== false; })) {
+      note = "No actions available for this state.";
+    }
+    if (state.textContent !== text || card._note.textContent !== note) {
+      state.textContent = text; card._note.textContent = note; card._note.hidden = !note;
+      if (card.parentNode && card._height !== card.offsetHeight) scheduleLayout();
+    }
+    card._sync.forEach(function (fn) { fn(); });
+  }
+  function paint() {
+    if (resync || readOnly || asleep) clearCodes(grid);
+    paintStatus("pc-status", "computer", "pc"); paintStatus("homelab-status", "server", "wake");
+    var ordered = orderedTiles().filter(function (t) { return !tileSetting(t).hidden; });
+    var signature = JSON.stringify(ordered.map(function (t) { return [t.id,t.group]; }));
+    var changed = signature !== orderSignature, seen = Object.create(null), groupsSeen = Object.create(null);
+    orderSignature = signature;
+    ordered.forEach(function (tile) {
+      var choice = tileSetting(tile), sig = structure(tile, choice), card = cardNodes[tile.id];
+      seen[tile.id] = true;
+      if (card && card._structure !== sig) {
+        if (card.contains(document.activeElement)) {
+          notice.textContent = "Control changed. Review the updated tile before submitting.";
+          clearTimeout(noticeTimer); noticeTimer = setTimeout(function () { notice.textContent = ""; }, 6500);
+        }
+        clearCodes(card); if (card.parentNode) card.parentNode.removeChild(card);
+        delete cardNodes[tile.id]; card = null; changed = true;
+      }
+      if (!card) { card = makeCard(tile, choice); card._structure = sig; cardNodes[tile.id] = card; changed = true; }
+      if (!groupNodes[tile.group]) {
+        var heading = document.createElement("h2"), section = document.createElement("div");
+        heading.textContent = tile.group; section.className = "grid";
+        groupNodes[tile.group] = {heading:heading, section:section};
+        if (tile.group !== "Other") grid.appendChild(heading);
+        grid.appendChild(section); changed = true;
+      }
+      groupsSeen[tile.group] = true; syncCard(card, tile);
+    });
+    Object.keys(cardNodes).forEach(function (id) {
+      if (!seen[id]) { var c = cardNodes[id]; clearCodes(c); if (c.parentNode) c.parentNode.removeChild(c); delete cardNodes[id]; changed = true; }
+    });
+    Object.keys(groupNodes).forEach(function (id) {
+      if (!groupsSeen[id]) {
+        var g = groupNodes[id]; if (g.heading.parentNode) g.heading.parentNode.removeChild(g.heading);
+        if (g.section.parentNode) g.section.parentNode.removeChild(g.section); delete groupNodes[id]; changed = true;
+      }
+    });
+    if (changed) {
+      var positions = Object.create(null), desired = [];
+      ordered.forEach(function (t) {
+        var g = groupNodes[t.group], n = positions[t.group] || 0, card = cardNodes[t.id];
+        if (!n) { if (t.group !== "Other") desired.push(g.heading); desired.push(g.section); }
+        if (g.section.children[n] !== card) g.section.insertBefore(card, g.section.children[n] || null);
+        positions[t.group] = n + 1;
+      });
+      desired.forEach(function (node, i) { if (grid.children[i] !== node) grid.insertBefore(node, grid.children[i] || null); });
+      scheduleLayout();
+    }
+    if (drag && (!cardNodes[drag.id] || (drag.target && !cardNodes[drag.target]))) cancelDrag();
+    syncColorPicker();
+  }
+  var stateGeneration = 0, connectionReady = false;
+  function applySnapshot(data) {
+    if (!data || !Array.isArray(data.tiles) || typeof data.connected !== "boolean") return false;
+    demo = !!data.demo; readOnly = !!data.read_only; connectionReady = data.connected || demo;
+    resync = !connectionReady;
+    if (demo) { var link = document.querySelector('a[href="setup/"]'); if (link) link.href = "../setup/"; }
+    cameraOpen.hidden = !data.camera;
+    if (connectionReady || !tiles.length) tiles = data.tiles;
+    status.textContent = demo ? "Demo" : (connectionReady ?
+      (readOnly ? "Live - Read only. Device commands are disabled in this preview." : "Live") :
+      "Offline - last state unverified");
+    document.getElementById("ha-status").textContent = "Home Assistant - " + (demo ? "Demo" : connectionReady ? "Online" : "Offline");
+    paint(); return true;
+  }
+  function refresh(done, force) {
+    if (asleep || document.hidden || stateRequest || (sending && !force)) return;
+    var generation = ++stateGeneration, current;
+    current = request("GET", "api/state", null, function (error, data) {
+      if (generation !== stateGeneration || stateRequest !== current) return;
+      stateRequest = null;
+      if (asleep || (sending && !force)) return;
+      if (error || !applySnapshot(data)) {
+        connectionReady = false; resync = true;
+        status.textContent = "Connection lost - last state unverified";
+        document.getElementById("ha-status").textContent = "Home Assistant - Unverified"; paint();
+        if (done) done(error || "State not yet confirmed.");
+      } else if (done) {
+        done(null, data);
       }
     });
     stateRequest = current;
   }
   function cancelRefresh() {
-    var previous = stateRequest;
-    stateRequest = null;
+    ++stateGeneration; var previous = stateRequest; stateRequest = null;
     if (previous) previous.abort();
   }
   function refreshAfterWake() {
-    cancelRefresh();
-    resync = true;
-    status.textContent = "Checking…";
-    document.getElementById("ha-status").textContent = "Home Assistant · Checking";
-    paint();
-    refresh();
+    cancelRefresh(); resync = true; connectionReady = false;
+    status.textContent = "Reconnecting..."; document.getElementById("ha-status").textContent = "Home Assistant - Checking";
+    paint(); refresh();
   }
-  function send(tile, action, source, brightness) {
-    if (sending || asleep || Date.now() - lastWake < 500) return;
-    var power = powerKind(tile);
-    if (power && resync) return;
-    var id;
-    try { id = demo ? "demo" : requestId(); } catch (_) { status.textContent = "A trusted HTTPS connection is required."; return; }
+  function send(tile, action, source, brightness, value, onFinish) {
+    if (!usable() || Date.now() - lastWake < 500 || Date.now() - lastDrag < 300 || document.hidden) return false;
+    var power = powerKind(tile), id, ended = false, verifyTimer;
+    var control = (tile.controls || []).filter(function (item) { return item.id === action; })[0];
+    function isConfirmed(updated) {
+      if (action === "brightness") return updated.brightness === brightness;
+      if (control) {
+        var actual = (updated.controls || []).filter(function (item) { return item.id === action; })[0];
+        if (!actual) return false;
+        return control.type === "color" ?
+          typeof actual.value === "string" && actual.value.toLowerCase() === value.toLowerCase() :
+          actual.value === value;
+      }
+      return updated.state === action;
+    }
     function finish(error, confirmed) {
+      if (ended) return;
+      ended = true; clearTimeout(verifyTimer); cancelVerification = null;
       sending = false;
+      if (onFinish) onFinish();
       clearTimeout(noticeTimer);
       notice.textContent = error || (confirmed ? "State confirmed" : "Action accepted");
       noticeTimer = setTimeout(function () { notice.textContent = ""; }, error ? 6500 : 1800);
       paint();
-      if (!asleep) refresh();
+      if (!asleep && !document.hidden && !confirmed) refresh();
     }
     function submit(confirmation) {
+      if (asleep || document.hidden || resync) { finish("Panel paused. No command was sent."); return; }
       request("POST", "api/action", {id:tile.id, action:action, state:tile.state,
-        request_id:id, revision:tile.revision, confirmation:confirmation, source:source, brightness:brightness}, function (error) {
-        if (error || (["light", "switch", "automation"].indexOf(tile.kind) === -1 || action === "brightness")) { finish(error); return; }
+        request_id:id, revision:tile.revision, confirmation:confirmation, source:source, brightness:brightness,
+        value:value}, function (error) {
+        var verifyAction = action === "brightness" || (control && (control.type === "color" || control.type === "number")) ||
+          (["light", "switch", "automation"].indexOf(tile.kind) !== -1 && (action === "on" || action === "off"));
+        if (error || !verifyAction) { finish(error); return; }
         var attempts = 0;
+        cancelVerification = function () { finish("State not yet confirmed. Check the device status."); };
         function verify() {
+          if (ended) return;
           if (asleep || document.hidden) { finish("State not yet confirmed."); return; }
           attempts += 1;
           notice.textContent = "Waiting for state…";
-          request("GET", "api/state", null, function (readError, data) {
+          refresh(function (readError) {
             if (readError) { finish("State not yet confirmed."); return; }
-            tiles = data.tiles; snapshot = JSON.stringify(tiles); paint();
             var updated = tiles.filter(function (item) { return item.id === tile.id; })[0];
-            if (updated && updated.revision !== tile.revision) { finish("Dashboard changed. Check the current tile."); return; }
-            if (updated && updated.state === action) { finish(null, true); return; }
-            if (attempts < 8) setTimeout(verify, 750);
+            if (!updated || updated.revision !== tile.revision) { finish("Dashboard changed. Check the current tile."); return; }
+            if (isConfirmed(updated)) { finish(null, true); return; }
+            if (attempts < 8) verifyTimer = setTimeout(verify, 750);
             else finish("State not yet confirmed.");
-          });
+          }, true);
         }
         verify();
       });
     }
-    if (power) {
+    var needsConfirmation = power || tile.kind === "button" || !!(control && control.confirm);
+    if (needsConfirmation && action !== "reconcile") {
       var message = action === "shutdown" ? "Shut down " + tile.name + "?" :
         action === "off" ? "Turn off " + tile.name + "? This can interrupt power to the connected computer." :
-        labels[action] + " " + tile.name + "?";
-      if (!window.confirm(message)) return;
+        actionLabel(tile, action) + " " + tile.name + "?";
+      if (!window.confirm(message)) { paint(); return false; }
     }
-    sending = true; clearTimeout(noticeTimer); notice.textContent = "Sending…"; paint();
-    if (power) {
-      request("POST", "api/confirm", {id:tile.id, action:action, revision:tile.revision}, function (error, data) {
-        if (error) finish(error); else submit(data.confirmation);
-      });
-    } else submit(null);
+    cancelRefresh(); sending = true; clearTimeout(noticeTimer); notice.textContent = "Sending…"; paint();
+    request("POST", "api/request-id", {}, function (error, data) {
+      if (error) { finish(error); return; }
+      id = data.id;
+      if (needsConfirmation) {
+        request("POST", "api/confirm", {id:tile.id, action:action, revision:tile.revision}, function (err, result) {
+          if (err) { finish(err); return; }
+          if (action === "reconcile") {
+            var evidence = result.evidence || [];
+            var detail = "Computer: " + (evidence[0] || "unverified");
+            if (evidence.length > 1) detail += "\nOutlet: " + evidence[1];
+            if (!window.confirm(detail + "\nConfirm this observed state and clear the pending record? No device command will be sent.")) {
+              finish("Review cancelled."); return;
+            }
+          }
+          submit(result.confirmation);
+        });
+      } else submit(null);
+    });
+    return true;
   }
   function stopCamera() {
     clearTimeout(cameraTimer);
     if (cameraRequest) { cameraRequest.abort(); cameraRequest = null; }
+    cameraImage.onload = cameraImage.onerror = null;
     cameraImage.hidden = true;
     cameraImage.removeAttribute("src");
     if (cameraURL) { window.URL.revokeObjectURL(cameraURL); cameraURL = null; }
   }
   function closeCamera() { cameraView.hidden = true; stopCamera(); }
+  function loadCameraImage() {
+    if (cameraView.hidden || asleep || document.hidden || cameraRequest) return;
+    var timer, request = {abort:function () {
+      clearTimeout(timer); cameraImage.onload = cameraImage.onerror = null; cameraImage.removeAttribute("src");
+    }};
+    cameraRequest = request;
+    function finish(ok) {
+      if (cameraRequest !== request) return;
+      clearTimeout(timer); cameraRequest = null; cameraImage.onload = cameraImage.onerror = null;
+      cameraImage.hidden = !ok; cameraStatus.textContent = ok ? "Camera" : "Camera unavailable - retrying";
+      if (!ok) cameraImage.removeAttribute("src");
+      if (!cameraView.hidden && !asleep && !document.hidden) cameraTimer = setTimeout(loadCamera, ok ? 1500 : 4000);
+    }
+    cameraImage.onload = function () { finish(true); };
+    cameraImage.onerror = function () { finish(false); };
+    timer = setTimeout(function () { finish(false); }, 8000);
+    cameraImage.src = "api/camera?frame=" + Date.now();
+  }
   function loadCamera() {
     if (cameraView.hidden || asleep || document.hidden || cameraRequest) return;
-    var xhr = cameraRequest = new XMLHttpRequest();
-    xhr.open("GET", "api/camera", true);
-    xhr.responseType = "blob"; xhr.timeout = 6500;
+    var xhr, watchdog;
+    try {
+      xhr = new XMLHttpRequest();
+      if (!window.URL || !window.URL.createObjectURL || !("responseType" in xhr)) { loadCameraImage(); return; }
+      xhr.open("GET", "api/camera", true); xhr.responseType = "blob";
+      if (xhr.responseType !== "blob") { loadCameraImage(); return; }
+    } catch (_) { loadCameraImage(); return; }
+    cameraRequest = xhr;
     function complete() {
       if (cameraRequest !== xhr) return;
-      cameraRequest = null;
+      clearTimeout(watchdog); cameraRequest = null;
       if (cameraView.hidden || asleep || document.hidden) return;
       if (xhr.status === 200 && xhr.response) {
-        var oldURL = cameraURL;
-        cameraURL = window.URL.createObjectURL(xhr.response);
-        cameraImage.src = cameraURL;
-        cameraImage.hidden = false;
-        if (oldURL) window.URL.revokeObjectURL(oldURL);
-        cameraStatus.textContent = "Camera";
-      } else {
-        stopCamera();
-        cameraStatus.textContent = "Camera unavailable · retrying";
-      }
+        try {
+          var oldURL = cameraURL;
+          cameraURL = window.URL.createObjectURL(xhr.response); cameraImage.src = cameraURL; cameraImage.hidden = false;
+          if (oldURL) window.URL.revokeObjectURL(oldURL);
+          cameraStatus.textContent = "Camera";
+        } catch (_) { loadCameraImage(); return; }
+      } else { cameraImage.hidden = true; cameraStatus.textContent = "Camera unavailable - retrying"; }
       cameraTimer = setTimeout(loadCamera, xhr.status === 200 ? 1500 : 4000);
     }
     xhr.onload = xhr.onerror = xhr.ontimeout = complete;
-    xhr.send();
+    watchdog = setTimeout(function () { if (cameraRequest === xhr) { xhr.abort(); complete(); } }, 8000);
+    try { xhr.send(); } catch (_) { complete(); }
   }
   cameraOpen.addEventListener("click", function () {
+    if (editOrder || colorDraft) return;
     cameraStatus.textContent = "Connecting…";
     cameraView.hidden = false;
     loadCamera();
   });
   document.getElementById("camera-close").addEventListener("click", closeCamera);
   function pad(number) { return ("0" + number).slice(-2); }
-  function timeLabel(now) { return pad(now.getHours()) + ":" + pad(now.getMinutes()); }
+  function timeLabel(now) {
+    var hour = now.getHours(), minutes = pad(now.getMinutes());
+    return settings.clockFormat === "12" ? (hour % 12 || 12) + ":" + minutes + (hour < 12 ? " AM" : " PM") :
+      pad(hour) + ":" + minutes;
+  }
   function updateClock() {
     var now = new Date(), hour = now.getHours();
     clock.textContent = timeLabel(now);
@@ -676,22 +1572,28 @@ body { color: var(--text-color); }
     var shift = (now.getMinutes() % 5 - 2) * 2;
     document.getElementById("standby-face").style.webkitTransform = "translate(" + shift + "px," + -shift + "px)";
   }
+  function greetingForHour(hour) {
+    return "Good " + (hour < 12 ? "Morning" : hour < 17 ? "Afternoon" : hour < 19 ? "Evening" : "Night");
+  }
   function updateGreeting() {
     var now = new Date();
+    document.getElementById("greeting").textContent = greetingForHour(now.getHours());
     document.getElementById("greeting-date").textContent = weekdays[now.getDay()].slice(0,3) + ", " +
       now.getDate() + " " + months[now.getMonth()].slice(0,3) + " · " + timeLabel(now);
   }
   function sleep() {
     if (asleep) return;
-    if (sending || dragging) { armTimer(); return; }
+    if (sending || (drag && drag.active)) { armTimer(); return; }
     clearTimeout(idleTimer);
     cancelRefresh();
     closeCamera();
-    tvView.hidden = true;
+    closeLayout(false, false);
+    closeColorPicker(false);
     settingsView.hidden = true;
+    clearCodes(grid);
     if (document.activeElement) document.activeElement.blur();
     asleep = true; updateClock();
-    document.documentElement.classList.add("standby-active");
+    setClass(document.documentElement, "standby-active", true);
     standby.hidden = false;
     clockTimer = setInterval(updateClock, 1000);
   }
@@ -702,14 +1604,14 @@ body { color: var(--text-color); }
     lastWake = Date.now();
     playClick();
     asleep = false; standby.hidden = true;
-    document.documentElement.classList.remove("standby-active");
+    setClass(document.documentElement, "standby-active", false);
     clearInterval(clockTimer);
     armTimer(); refreshAfterWake();
   }
   standby.addEventListener("touchend", wake);
   standby.addEventListener("click", wake);
   document.addEventListener("click", function (event) {
-    if (Date.now() - lastWake < 500) { event.preventDefault(); event.stopImmediatePropagation(); }
+    if (Date.now() - lastWake < 500 || Date.now() - lastDrag < 300) { event.preventDefault(); event.stopImmediatePropagation(); }
     else {
       armTimer();
       if (event.target.tagName === "BUTTON" && event.target !== standby && !event.target.disabled) playClick();
@@ -719,15 +1621,22 @@ body { color: var(--text-color); }
   ["touchstart", "touchmove", "mousedown", "keydown", "scroll"].forEach(function (event) {
     document.addEventListener(event, armTimer, true);
   });
-  ["touchend", "touchcancel", "mouseup", "blur"].forEach(function (event) {
-    window.addEventListener(event, function () { dragging = false; });
-  });
   document.addEventListener("visibilitychange", function () {
-    if (document.hidden) { dragging = false; cancelRefresh(); stopCamera(); }
+    if (document.hidden) {
+      cancelDrag(); cancelRefresh(); stopCamera();
+      resync = true; connectionReady = false;
+      closeColorPicker(false);
+      if (cancelVerification) cancelVerification();
+      paint();
+    }
     else if (asleep) updateClock();
     else { updateGreeting(); refreshAfterWake(); loadCamera(); }
   });
-  window.addEventListener("pagehide", stopCamera);
+  window.addEventListener("pagehide", function () {
+    cancelDrag(); cancelRefresh(); stopCamera(); closeColorPicker(false);
+    if (cancelVerification) cancelVerification();
+  });
+  window.addEventListener("pageshow", function (event) { if (event.persisted && !asleep) refreshAfterWake(); });
   applyColors(); applyTileSize(); updateGreeting();
   setInterval(updateGreeting, 15000);
   setInterval(refresh, 5000); armTimer(); refresh();

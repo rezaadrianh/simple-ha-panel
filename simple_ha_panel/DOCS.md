@@ -1,0 +1,23 @@
+# Simple HA Panel setup
+
+## First run
+
+Select **Start → Open Web UI** on the app page. If the app has no saved dashboard, Ingress opens the setup wizard. Save a panel account, connect to Home Assistant with your server URL and long-lived access token, and choose devices. Use **Validate and save dashboard → Finish setup**.
+
+Use **All Devices & Entities** to select individual devices or **Scan HA Dashboard** to start with a dashboard view. The scan lists actions it cannot map. For custom actions, add existing Home Assistant scripts, scenes, or buttons.
+
+## Optional direct LAN access
+
+Ingress works without publishing a network port. For an older device that cannot open Ingress, place a trusted TLS certificate and private key at `/ssl/simple-ha-panel/server.crt` and `/ssl/simple-ha-panel/server.key`. The certificate must cover the hostname or IP you enter.
+
+Enable `lan_https` in **Configuration** and map container port 18443 under **Network** to an available host port. Restart the app. Open `https://HOST:PORT/` on your device and sign in with the panel account created in the wizard. If another installation already uses 18443, use a different host port.
+
+To finish setup on an older browser, open the wizard through Ingress on a current browser, then use **Optional LAN access → Generate one-time setup code**. Open the shown `/pair` address and enter the code within five minutes. The device needs to trust the certificate. Keep the HTTPS port on your private network.
+
+## Device actions
+
+The dashboard uses the services and capabilities reported by Home Assistant. Keep **Read only** enabled in app configuration if you only want to display states. For a powered computer, map the wake and shutdown actions explicitly. When configuring a protected outlet, select independent computer feedback. The panel blocks outlet power-off while that computer is online or its state cannot be verified.
+
+## Updates and backup
+
+Back up the app through Home Assistant before updating, then use the update button on the app page. A local preview and a repository install keep separate app data. Use the wizard for a clean setup. Bring across a pending power ledger only through a deliberate migration.

@@ -11,10 +11,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 
+from capabilities import ENTITY_ID, SECURE_ACTIONS, action_data, capabilities, target_of, private_helper, clean_tile
 from server import HomeAssistant, Panel
 
 ENTITY = re.compile(r"[a-z][a-z0-9_]*\.[a-z0-9_]+")
 POWER = {"pc", "wake", "outlet"}
+CONFIRM = POWER | {"button"}
 BRIGHTNESS_MODES = {"brightness", "color_temp", "hs", "rgb", "rgbw", "rgbww", "white", "xy"}
 MEDIA_ACTIONS = {
     "on": ("turn_on", 128), "off": ("turn_off", 256), "play": ("media_play", 16384),
@@ -32,14 +34,17 @@ ALLOWED = {
     "wake": {"switch.turn_on", "button.press", "script.turn_on", "scene.turn_on"},
     "outlet": {"switch.turn_on", "switch.turn_off"},
     "scene": {"scene.turn_on", "script.turn_on"},
+    "button": {"button.press", "input_button.press"},
     "scenes": {"scene.turn_on", "script.turn_on"},
     "media": {"media_player." + service for service, _ in MEDIA_ACTIONS.values()},
+    "entity": set(),
 }
 def load_tiles(path):
     tiles = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(tiles, list) or not 1 <= len(tiles) <= 50:
-        raise ValueError("Configure 1–50 tiles.")
+    if not isinstance(tiles, list) or not 1 <= len(tiles) <= 200:
+        raise ValueError("Configure 1–200 tiles.")
     ids, targets, feedback = set(), set(), set()
+    tiles = [clean_tile(tile) for tile in tiles]
     for tile in tiles:
         if not isinstance(tile, dict) or tile.get("kind") not in ALLOWED:
             raise ValueError("Invalid tile kind.")
@@ -61,8 +66,8 @@ def load_tiles(path):
         names = {"light": {"on", "off"}, "switch": {"on", "off"},
                  "automation": {"on", "off"}, "sensor": set(),
                  "pc": {"wake", "shutdown"}, "wake": {"wake"}, "outlet": {"on", "off"},
-                 "scene": {"run"}, "scenes": {"on", "off"},
-                 "media": MEDIA_ACTIONS.keys()}
+                 "scene": {"run"}, "button": {"run"}, "scenes": {"on", "off"},
+                 "media": MEDIA_ACTIONS.keys(), "entity": set()}
         if not set(actions) <= names[tile["kind"]]:
             raise ValueError("Actions do not match tile kind.")
         if "brightness" in tile and (type(tile["brightness"]) is not bool or tile["kind"] != "light"
@@ -83,6 +88,8 @@ def load_tiles(path):
                 expected = MEDIA_ACTIONS[name][0]
             elif tile["kind"] == "scenes":
                 expected = "turn_on"
+            elif tile["kind"] == "button":
+                expected = "press"
             else:
                 expected = {"on": "turn_on", "off": "turn_off", "run": "turn_on",
                             "wake": {"press", "turn_on"}, "shutdown": {"press", "turn_on", "turn_off"}}[name]
@@ -92,7 +99,13 @@ def load_tiles(path):
         targets.update(tile_targets)
         if tile["kind"] in {"light", "switch", "automation", "outlet", "media"} and len(tile_targets) > 1:
             raise ValueError("A device tile must use one entity.")
-        if tile["kind"] == "sensor":
+        if tile["kind"] == "entity":
+            if not isinstance(tile.get("entity"), str) or not ENTITY_ID.fullmatch(tile["entity"]):
+                raise ValueError("Read-only or capability tiles require an entity.")
+            if tile["entity"] in targets:
+                raise ValueError("Duplicate entity.")
+            targets.add(tile["entity"])
+        elif tile["kind"] == "sensor":
             if not re.fullmatch(r"(binary_sensor|sensor)\.[a-z0-9_]+", str(tile.get("entity", ""))):
                 raise ValueError("Read-only tiles require a sensor.")
         elif "entity" in tile and (len(tile_targets) != 1 or tile["entity"] not in tile_targets):
@@ -132,8 +145,8 @@ class Ledger:
                         db.execute("INSERT OR IGNORE INTO protected_outlets VALUES (?)", (binding["entity"],))
             protected = {row[0] for row in db.execute("SELECT entity FROM protected_outlets")}
             for tile in tiles:
-                if tile["kind"] != "outlet" and any(
-                        binding["entity"] in protected for binding in tile.get("actions", {}).values()):
+                if tile["kind"] != "outlet" and (tile.get("entity") in protected or any(
+                        binding["entity"] in protected for binding in tile.get("actions", {}).values())):
                     raise ValueError("A protected outlet cannot be assigned to another tile.")
 
     def pending(self):
@@ -249,6 +262,11 @@ class LivePanel(Panel):
         item = states.get(binding["entity"], {})
         if not LivePanel.valid_state(item, binding["entity"]) or item["state"] == "unavailable":
             return False
+        # Stateless buttons and scenes commonly have no previous activation time.
+        if item["state"] == "unknown" and not (
+                tile["kind"] in {"button", "scene", "scenes"} and
+                binding["entity"].split(".")[0] in {"button", "input_button", "scene", "script"}):
+            return False
         if tile["kind"] in {"light", "switch", "automation", "outlet"} and item["state"] not in {"on", "off"}:
             return False
         if tile["kind"] == "media":
@@ -281,7 +299,8 @@ class LivePanel(Panel):
             states, services = {}, set()
         if states:
             feedback_entities = {tile["feedback"] for tile in self.tiles if tile.get("feedback")}
-            feedback_entities.update(tile["entity"] for tile in self.tiles if tile["kind"] == "sensor")
+            feedback_entities.update(tile["entity"] for tile in self.tiles
+                                     if tile["kind"] == "sensor" and tile.get("status_role") in {"computer", "server"})
             for entity in feedback_entities:
                 try:
                     states[entity] = self.feedback_item(entity)
@@ -292,9 +311,9 @@ class LivePanel(Panel):
             pending = self.ledger.pending()
         result = []
         for tile in self.tiles:
-            entity = tile.get("entity") or next((b["entity"] for b in tile.get("actions", {}).values()), "")
+            entity = target_of(tile)
             state = states.get(entity, {}).get("state", "unknown")
-            if tile["kind"] == "sensor" and state in {"on", "off"}:
+            if tile["kind"] == "sensor" and tile.get("status_role") in {"computer", "server"} and state in {"on", "off"}:
                 if self.reported_state(states[entity], self.max_report_age) == "unknown":
                     state = "stale_" + state
             if tile["kind"] in {"pc", "wake"}:
@@ -304,7 +323,7 @@ class LivePanel(Panel):
                     last = {"on": "on", "off": "off", "online": "on", "offline": "off"}.get(feedback_item.get("state"))
                     if last:
                         state = "stale_" + last
-            if tile["kind"] in {"scene", "scenes"}:
+            if tile["kind"] in {"scene", "scenes", "button"}:
                 state = "ready" if entity in states and state != "unavailable" else "unknown"
             actions = [{"id": name, "label": name.replace("_", " ").title(),
                         "enabled": self.available(tile, name, states, services)
@@ -332,6 +351,7 @@ class LivePanel(Panel):
             own_pending = any(row[1] == tile["id"] for row in pending)
             if own_pending:
                 state = "pending"
+                actions.append({"id": "reconcile", "label": "Review power state", "enabled": True})
             reason = ""
             if tile["kind"] in POWER:
                 feedback = self.reported_state(states.get(tile.get("feedback"), {}), self.max_report_age)
@@ -341,13 +361,27 @@ class LivePanel(Panel):
                     reason = "Status unverified"
                 elif tile["kind"] == "outlet" and state == "on" and feedback == "on":
                     reason = "PC is online"
+            item = states.get(entity, {})
+            if private_helper(item) and entity.startswith("input_text."):
+                state = "private" if item.get("state") not in (None, "unknown", "unavailable") else item.get("state", "unknown")
+            attrs = item.get("attributes") or {}
+            extra = capabilities(item, services) if tile["kind"] in {"entity", "light", "media"} else []
+            if tile.get("brightness"):
+                extra = [cap for cap in extra if cap["id"] != "cap_brightness"]
+            # Services are never sent to the client. Each action is resolved again on the server.
+            controls = [{k: v for k, v in cap.items() if k != "service"} for cap in extra]
             result.append({"id": tile["id"], "name": tile["name"], "group": tile["group"],
                            "kind": tile["kind"], "state": state, "actions": actions, "reason": reason,
+                           "controls": controls, "unit": attrs.get("unit_of_measurement", ""),
+                           "device_class": attrs.get("device_class", ""),
+                           "control_reason": "No supported actions for this entity."
+                           if tile["kind"] == "entity" and not controls and state not in {"unknown", "unavailable"} else "",
                            "revision": self.revision, "status_role": tile.get("status_role"),
                            "muted": states.get(entity, {}).get("attributes", {}).get("is_volume_muted")
                            if tile["kind"] == "media" else None,
                            "brightness": brightness, "brightnessConfigured": bool(tile.get("brightness"))})
-        return {"demo": False, "tiles": result, "connected": bool(states), "camera": bool(self.camera_entity)}
+        return {"demo": False, "tiles": result, "connected": bool(states), "camera": bool(self.camera_entity),
+                "read_only": os.environ.get("PANEL_CONTROL_READ_ONLY") == "1"}
 
     def challenge(self, payload):
         if not isinstance(payload, dict):
@@ -356,16 +390,28 @@ class LivePanel(Panel):
             return "409 Conflict", {"error": "Dashboard changed. Wait for the refresh and try again."}
         tile = next((t for t in self.tiles if t["id"] == payload.get("id")), None)
         action = payload.get("action")
-        if not tile or tile["kind"] not in POWER or not isinstance(action, str) or action not in tile.get("actions", {}):
+        secure_cap = tile and tile["kind"] == "entity" and isinstance(action, str) and action in SECURE_ACTIONS
+        reconcile = tile and tile["kind"] in POWER and action == "reconcile" and any(
+            row[1] == tile["id"] for row in self.ledger.pending())
+        if not tile or not isinstance(action, str) or (not secure_cap and (
+                not reconcile and (tile["kind"] not in CONFIRM or action not in tile.get("actions", {})))):
             return "400 Bad Request", {"error": "Invalid power action."}
+        evidence = None
+        if reconcile:
+            try:
+                row = next(row for row in self.ledger.pending() if row[1] == tile["id"])
+                evidence = self.power_evidence(tile, row)
+            except (OSError, URLError, ValueError, KeyError, TypeError, AttributeError, StopIteration, OverflowError, sqlite3.Error):
+                return "409 Conflict", {"error": "Fresh independent evidence is required. Power remains blocked."}
         with self.lock:
             now = time.monotonic()
             self.challenges = {key: value for key, value in self.challenges.items() if value[2] > now}
             token = secrets.token_urlsafe(24)
             if len(self.challenges) >= 256:
                 return "429 Too Many Requests", {"error": "Too many confirmations."}
-            self.challenges[token] = (tile["id"], action, now + 10)
-        return "200 OK", {"confirmation": token}
+            self.challenges[token] = ((tile["id"], action, now + 10, evidence) if reconcile
+                                      else (tile["id"], action, now + 10))
+        return "200 OK", {"confirmation": token, "evidence": evidence}
 
     def action(self, payload):
         deadline = time.monotonic() + 10
@@ -375,6 +421,10 @@ class LivePanel(Panel):
             return "409 Conflict", {"error": "Dashboard changed. Wait for the refresh and try again."}
         tile = next((t for t in self.tiles if t["id"] == payload.get("id")), None)
         name = payload.get("action")
+        if tile and tile["kind"] in POWER and name == "reconcile":
+            return self.review_power(tile, payload, deadline)
+        if tile and isinstance(name, str) and name.startswith("cap_"):
+            return self.capability_action(tile, name, payload, deadline)
         brightness = payload.get("brightness")
         is_brightness = name == "brightness" and tile and tile.get("brightness")
         if not tile or not isinstance(name, str) or (not is_brightness and name not in tile.get("actions", {})):
@@ -387,7 +437,7 @@ class LivePanel(Panel):
         binding_name = "on" if is_brightness else name
         binding = tile["actions"][binding_name]
         with self.lock:
-            if tile["kind"] in POWER:
+            if tile["kind"] in CONFIRM:
                 token = payload.get("confirmation")
                 confirmation = self.challenges.pop(token, None) if isinstance(token, str) else None
                 if not confirmation or confirmation[:2] != (tile["id"], name) or confirmation[2] <= time.monotonic():
@@ -430,13 +480,13 @@ class LivePanel(Panel):
                             return "409 Conflict", {"error": "Computer state is unverified or changed."}
                         expected = "off" if name == "shutdown" else "on"
                 if time.monotonic() >= deadline or (
-                    tile["kind"] in POWER and time.monotonic() >= confirmation[2]
+                    tile["kind"] in CONFIRM and time.monotonic() >= confirmation[2]
                 ):
                     return "409 Conflict", {"error": "Safety check expired. No command sent."}
                 if not self.ledger.reserve(request_id, tile, feedback, expected):
                     return "409 Conflict", {"error": "Duplicate request blocked."}
                 if time.monotonic() >= deadline or (
-                    tile["kind"] in POWER and time.monotonic() >= confirmation[2]
+                    tile["kind"] in CONFIRM and time.monotonic() >= confirmation[2]
                 ):
                     self.ledger.finish(request_id, "cancelled")
                     return "409 Conflict", {"error": "Safety check expired. No command sent."}
@@ -451,6 +501,78 @@ class LivePanel(Panel):
                     data["is_volume_muted"] = not item["attributes"]["is_volume_muted"]
                 if is_brightness:
                     data["brightness_pct"] = brightness
+                self.source.request("/api/services/" + domain + "/" + service, data)
+            except (OSError, URLError, ValueError):
+                return "502 Bad Gateway", {"error": "Outcome uncertain. Check Home Assistant before retrying."}
+        return "200 OK", {"accepted": True}
+
+    def power_evidence(self, tile, row):
+        created = row[5]
+        items = [self.feedback_item(tile["feedback"])]
+        if tile["kind"] == "outlet":
+            items.append(self.read(target_of(tile)))
+        result = []
+        for item in items:
+            stamp = datetime.fromisoformat(item["last_reported"].replace("Z", "+00:00")).timestamp()
+            state = self.reported_state(item, self.max_report_age)
+            if stamp <= created or state == "unknown":
+                raise ValueError("Unverified evidence")
+            result.append(state)
+        return result
+
+    def review_power(self, tile, payload, deadline):
+        """Release only on an explicit confirmation and fresh independent evidence."""
+        with self.lock:
+            token = payload.get("confirmation")
+            confirmation = self.challenges.pop(token, None) if isinstance(token, str) else None
+            if not confirmation or confirmation[:2] != (tile["id"], "reconcile") or confirmation[2] <= time.monotonic():
+                return "409 Conflict", {"error": "Confirmation expired. Try again."}
+            rows = [row for row in self.ledger.pending() if row[1] == tile["id"]]
+            if len(rows) != 1:
+                return "409 Conflict", {"error": "No single pending action to review."}
+            request_id, _, _, _, _, created, _ = rows[0]
+            try:
+                evidence = self.power_evidence(tile, rows[0])
+                if evidence != confirmation[3]:
+                    raise ValueError("Evidence changed")
+                if time.monotonic() >= min(deadline, confirmation[2]):
+                    raise ValueError("Expired")
+                self.ledger.finish(request_id, "reviewed")
+            except (OSError, URLError, ValueError, KeyError, TypeError, AttributeError, OverflowError, sqlite3.Error):
+                return "409 Conflict", {"error": "Fresh independent evidence is required. Power remains blocked."}
+        return "200 OK", {"reviewed": True}
+
+    def capability_action(self, tile, name, payload, deadline):
+        if tile["kind"] not in {"entity", "light", "media"}:
+            return "409 Conflict", {"error": "Control unavailable."}
+        request_id = payload.get("request_id")
+        if not isinstance(request_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{16,80}", request_id):
+            return "400 Bad Request", {"error": "Invalid request ID."}
+        entity = target_of(tile)
+        if not ENTITY_ID.fullmatch(entity):
+            return "409 Conflict", {"error": "Control unavailable."}
+        with self.lock:
+            if name in SECURE_ACTIONS:
+                token = payload.get("confirmation")
+                confirmation = self.challenges.pop(token, None) if isinstance(token, str) else None
+                if not confirmation or confirmation[:2] != (tile["id"], name) or confirmation[2] <= time.monotonic():
+                    return "409 Conflict", {"error": "Confirmation expired. Try again."}
+            try:
+                item = self.read(entity)
+                cap = next((c for c in capabilities(item, self.services(fresh=True)) if c["id"] == name), None)
+                if not cap or not cap.get("enabled", True):
+                    return "409 Conflict", {"error": "Control unavailable."}
+                data = dict(action_data(cap, payload.get("value")), entity_id=entity)
+                if time.monotonic() >= deadline or (name in SECURE_ACTIONS and time.monotonic() >= confirmation[2]):
+                    return "409 Conflict", {"error": "Safety check expired. No command sent."}
+                if not self.ledger.reserve(request_id, {"id": tile["id"], "kind": "entity"}, None, None):
+                    return "409 Conflict", {"error": "Duplicate request blocked."}
+            except ValueError:
+                return "400 Bad Request", {"error": "Invalid control value. No command sent."}
+            except (OSError, URLError, sqlite3.Error):
+                return "503 Service Unavailable", {"error": "Safety check unavailable. No command sent."}
+            try:
+                domain, service = cap["service"].split(".")
                 self.source.request("/api/services/" + domain + "/" + service, data)
             except (OSError, URLError, ValueError):
                 return "502 Bad Gateway", {"error": "Outcome uncertain. Check Home Assistant before retrying."}

@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Simple HA Panel Setup</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:12px;background:#102e27;color:#f1fff6;font:16px Arial,sans-serif}
+main{max-width:760px;margin:0 auto}h1{font-size:26px}h2{font-size:20px}
+section{background:#25483b;border:1px solid #527a68;border-radius:12px;padding:14px;margin:12px 0}
+label{display:block;margin:10px 0}input,select,textarea,button{font:inherit;max-width:100%;border-radius:8px;border:1px solid #729580;padding:9px}
+input:not([type=checkbox]),select,textarea{display:block;width:100%;background:#f0f9f3;color:#102e27}
+button{background:#a6edc6;color:#102e27;margin:4px 3px 4px 0;cursor:pointer}
+button:disabled{opacity:.55}a{color:#a6edc6}p{line-height:1.4}.small{font-size:14px;color:#c7e4d3}
+.row{border-bottom:1px solid #527a68;padding:8px 0}.row label{margin:3px 0}
+#message{white-space:pre-wrap;color:#ffdc9e;min-height:20px}#list,#selected{max-height:420px;overflow:auto;-webkit-overflow-scrolling:touch}
+.inline{display:inline-block;width:auto!important;vertical-align:middle}textarea{min-height:130px}
+</style></head><body><main>
+<h1>Simple HA Panel Setup</h1>
+<p class="small">Create your panel account, connect Home Assistant, then choose and arrange your controls.</p>
+<p id="message" role="status"></p>
+<section><h2>1. Panel account</h2>
+<p class="small">This account signs in to the panel. It is separate from your Home Assistant account.</p>
+<label>Username<input id="username" maxlength="32" autocapitalize="off"></label>
+<label>Password (at least 12 characters)<input id="password" type="password" autocomplete="new-password"></label>
+<button id="account">Save panel account</button><span id="account-status" class="small"></span>
+</section>
+<section><h2>2. Home Assistant</h2>
+<label>Home Assistant URL<input id="url" placeholder="http://homeassistant.local:8123" autocapitalize="off"></label>
+<label>Long-lived access token<input id="token" type="password" autocomplete="off"></label>
+<p class="small">Create a token in your Home Assistant profile. Leave it blank only when keeping the saved server address.</p>
+<button id="connect">Connect and list entities</button>
+</section>
+<section id="choose" style="display:none"><h2>3. Choose controls</h2>
+<button id="scan">Scan HA Dashboard</button><button id="all">All Devices &amp; Entities</button>
+<div id="dash-box" style="display:none"><label>Dashboard<select id="dash"></select></label>
+<button id="views">Read dashboard views</button><label>View<select id="view"></select></label></div>
+<label>Search<input id="search" placeholder="Name or entity ID"></label>
+<div id="list"></div>
+<label>Camera for live feed<select id="camera"><option value="">None</option></select></label>
+</section>
+<section><h2>4. Arrange and save</h2>
+<p class="small">Review the selected controls. For a PC or protected outlet, use the advanced mapping to bind independent feedback and explicit power actions.</p>
+<div id="selected"></div>
+<details><summary>Advanced tile mapping</summary>
+<label>Tile JSON<textarea id="advanced"></textarea></label><button id="apply">Apply JSON to preview</button>
+<p><a href="../setup/">Open guided power mapping</a></p></details>
+<button id="save">Validate and save dashboard</button>
+<button id="finish" style="display:none">Finish setup</button>
+<a id="dashboard-link" href="../" style="display:none">Open dashboard</a>
+<p id="save-status" role="status"></p>
+</section>
+<section id="lan" style="display:none"><h2>Optional LAN access</h2>
+<p class="small">For browsers that cannot open Home Assistant Ingress, enable HTTPS with a certificate trusted by the device. The certificate must match the hostname or IP you use.</p>
+<p id="cert"></p>
+<label>External HTTPS port<input id="port" type="number" min="1024" max="65535" value="18443"></label>
+<button id="enable">Save LAN port settings</button>
+<p id="lan-status" role="status"></p>
+<p class="small">Certificate files go in /ssl/simple-ha-panel/server.crt and server.key. Restart the app after saving the port. You can also set the port under the app's Configuration → Network.</p>
+<label>LAN hostname or IP<input id="host" placeholder="homeassistant.local" autocapitalize="off"></label>
+<button id="pair">Generate one-time setup code</button><p id="pair-result"></p>
+<p class="small">Open the displayed HTTPS address on the old device, choose pairing, and enter the code. Codes expire in five minutes.</p>
+</section>
+</main><script>
+(function(){
+var el=function(id){return document.getElementById(id)}, tiles=[], catalog=[], items=[], cameras=[], views=[], mode="all", saved=false, savedCamera="", cameraChosen=false, generation=0, viewGeneration=0, editRevision=0, saving=false;
+function msg(t){el("message").innerHTML="";el("message").appendChild(document.createTextNode(t||""))}
+function text(node,t){node.appendChild(document.createTextNode(String(t)))}
+function clear(node){while(node.firstChild)node.removeChild(node.firstChild)}
+function opt(node,v,t){var o=document.createElement("option");o.value=v;text(o,t);node.appendChild(o)}
+function request(action,data,done,feedback){
+ var x=new XMLHttpRequest();x.open("POST","api/"+action,true);
+ x.setRequestHeader("Content-Type","application/json");x.setRequestHeader("X-Panel-Request","1");
+ var completed=false, timer=setTimeout(function(){finish("The request timed out. Check the connection and reload before retrying.");x.abort();},20000);
+ function finish(error,result){if(completed)return;completed=true;clearTimeout(timer);
+ if(feedback)feedback(error);else if(error)msg(error);
+ if(!error && done)done(result);}
+ x.onreadystatechange=function(){if(x.readyState!==4)return;var r={};try{r=JSON.parse(x.responseText)}catch(ignore){}
+ if(x.status!==200){finish(r.error||"Request failed (HTTP "+x.status+").");return;}finish(null,r);};
+ x.send(JSON.stringify(data||{}));
+}
+function connection(){return {url:el("url").value,token:el("token").value}}
+function key(t){var a=t.actions||{}, k;for(k in a)if(a.hasOwnProperty(k))return a[k].entity;return t.entity||t.id}
+function copyTile(t){return JSON.parse(JSON.stringify(t))}
+function addTile(t,item){var v=copyTile(t);if(item)v.group=item.area||item.device||"Devices";tiles.push(v)}
+function exists(t){for(var i=0;i<tiles.length;i++)if(key(tiles[i])===key(t))return true;return false}
+function changed(){editRevision++;saved=false;el("finish").style.display="none";el("advanced").value=JSON.stringify(tiles,null,2)}
+function button(parent,label,fn){var b=document.createElement("button");b.type="button";text(b,label);b.onclick=fn;parent.appendChild(b)}
+function renderSelected(){
+ var box=el("selected");clear(box);
+ if(!tiles.length){text(box,"No controls selected.");changed();return;}
+ tiles.forEach(function(t,i){
+  var row=document.createElement("div");row.className="row";
+  var name=document.createElement("input");name.value=t.name||"";name.maxLength=64;name.setAttribute("aria-label","Tile name");
+  name.onchange=function(){t.name=name.value;changed()};row.appendChild(name);
+  var group=document.createElement("input");group.value=t.group||"Devices";group.maxLength=64;group.setAttribute("aria-label","Group");
+  group.onchange=function(){t.group=group.value;changed()};row.appendChild(group);
+  if(t.kind==="switch" || t.kind==="outlet"){
+   var protect=document.createElement("label"),check=document.createElement("input");
+   check.type="checkbox";check.className="inline";check.checked=t.kind==="outlet";
+   check.onchange=function(){t.kind=check.checked?"outlet":"switch";if(!check.checked)delete t.feedback;renderSelected()};
+   protect.appendChild(check);text(protect," Protected outlet");row.appendChild(protect);
+   if(t.kind==="outlet"){
+    var feedback=document.createElement("select");opt(feedback,"","Choose computer online sensor");
+    items.forEach(function(item){if(item.entity.indexOf("binary_sensor.")===0)opt(feedback,item.entity,item.name+" · "+item.entity)});
+    if(t.feedback){var present=false;for(var j=0;j<feedback.options.length;j++)if(feedback.options[j].value===t.feedback)present=true;
+     if(!present)opt(feedback,t.feedback,t.feedback);feedback.value=t.feedback;}
+    feedback.onchange=function(){t.feedback=feedback.value;changed()};row.appendChild(feedback);
+   }else{var warning=document.createElement("p");warning.className="small";
+    text(warning,"If this switch cuts power to a computer, enable Protected outlet and select its online sensor.");row.appendChild(warning);}
+  }
+  button(row,"Up",function(){if(i>0){var v=tiles[i-1];tiles[i-1]=t;tiles[i]=v;renderSelected()}});
+  button(row,"Down",function(){if(i+1<tiles.length){var v=tiles[i+1];tiles[i+1]=t;tiles[i]=v;renderSelected()}});
+  button(row,"Remove",function(){tiles.splice(i,1);renderSelected();renderList()});box.appendChild(row);
+ });changed();
+}
+function renderList(){
+ var box=el("list"), search=el("search").value.toLowerCase(), list=mode==="view"?(views[Number(el("view").value)]||{}).tiles||[]:catalog;
+ clear(box);
+ if(mode==="view")(views[Number(el("view").value)]||{}).warnings&&
+  views[Number(el("view").value)].warnings.forEach(function(w){var p=document.createElement("p");p.className="small";text(p,w);box.appendChild(p)});
+ if(mode==="all"){
+  var lookup={},i;for(i=0;i<list.length;i++)lookup[key(list[i])]=list[i];
+  items.forEach(function(item){
+   if((item.name+" "+item.entity+" "+(item.device||"")+" "+(item.area||"")).toLowerCase().indexOf(search)<0)return;
+   var row=document.createElement("div"),t=lookup[item.entity];row.className="row";
+   if(t){var l=document.createElement("label"),c=document.createElement("input");c.type="checkbox";c.className="inline";c.checked=exists(t);
+    c.onchange=function(){if(c.checked&&!exists(t)){addTile(t,item);renderSelected()}else if(!c.checked){tiles=tiles.filter(function(v){return key(v)!==key(t)});renderSelected()}};
+    l.appendChild(c);text(l," "+item.name+" · "+item.entity+(item.private?" · Private helper (read-only)":item.read_only?" · Read-only":"")+(item.area?" · "+item.area:"")+(item.device?" · "+item.device:""));row.appendChild(l);
+   }else{text(row,item.name+" · "+item.entity+" · Read-only")}
+   box.appendChild(row);
+  });
+ }else{
+  list.forEach(function(t){
+   if((t.name+" "+key(t)).toLowerCase().indexOf(search)<0)return;
+   var row=document.createElement("div"),l=document.createElement("label"),c=document.createElement("input");
+   row.className="row";c.type="checkbox";c.className="inline";c.checked=exists(t);
+   c.onchange=function(){if(c.checked&&!exists(t))addTile(t,null);else if(!c.checked)tiles=tiles.filter(function(v){return key(v)!==key(t)});renderSelected()};
+   l.appendChild(c);text(l," "+t.name+" · "+key(t));row.appendChild(l);box.appendChild(row);
+  });
+ }
+ if(!box.firstChild)text(box,"No matching controls.");
+}
+function camerasFrom(list){var box=el("camera"),old=cameraChosen?box.value:savedCamera;clear(box);opt(box,"","None");
+ list.forEach(function(c){opt(box,c.entity,c.name)});box.value=old||"";
+ if(box.selectedIndex<0)box.value="";}
+el("camera").onchange=function(){cameraChosen=true;changed()};
+function invalidate(){generation++;viewGeneration++;catalog=[];items=[];views=[];mode="all";}
+el("url").onchange=el("token").onchange=function(){invalidate();changed()};
+el("account").onclick=function(){
+ request("account",{username:el("username").value,password:el("password").value},function(){
+ el("password").value="";el("account-status").innerHTML="Account saved.";msg("Panel account saved.");});
+};
+el("connect").onclick=function(){
+ var g=++generation, c=connection(); ++viewGeneration;
+ request("catalog",c,function(r){if(g!==generation)return;
+ catalog=r.tiles;items=r.items;cameras=r.cameras;camerasFrom(cameras);
+ el("choose").style.display="block";mode="all";el("dash-box").style.display="none";renderList();msg("Connected. Choose controls or scan a dashboard.");
+ request("registry",c,function(meta){if(g!==generation)return;
+ var reg=meta.registry||{};items.forEach(function(item){
+ if(reg[item.entity]){item.device=reg[item.entity].device;item.area=reg[item.entity].area;}});
+ if(mode==="all")renderList();if(!Object.keys(reg).length)msg("Device grouping unavailable. All entities remain selectable.");
+ },function(error){if(error&&g===generation)msg("Device grouping unavailable. All entities remain selectable.");});
+ });
+};
+el("all").onclick=function(){viewGeneration++;mode="all";el("dash-box").style.display="none";renderList()};
+el("scan").onclick=function(){var g=generation, v=++viewGeneration;
+ request("dashboards",connection(),function(r){if(g!==generation||v!==viewGeneration)return;
+ var box=el("dash");clear(box);r.dashboards.forEach(function(d){opt(box,d.path,d.title)});
+ el("dash-box").style.display="block";msg(r.dashboards.length?"Select a dashboard and read its views.":"No readable dashboards. Use All Devices.");});};
+el("dash").onchange=function(){viewGeneration++;views=[];if(mode==="view"){mode="all";renderList()}};
+el("views").onclick=function(){var c=connection(),g=generation,v=++viewGeneration;c.path=el("dash").value;
+ request("views",c,function(r){if(g!==generation||v!==viewGeneration)return;
+ views=r.views;var box=el("view");clear(box);
+ views.forEach(function(view,i){opt(box,String(i),view.title)});mode="view";renderList();
+ if(!views.length)msg("This dashboard has no views.");});};
+el("view").onchange=renderList;el("search").onkeyup=renderList;el("search").onchange=renderList;
+el("apply").onclick=function(){try{var v=JSON.parse(el("advanced").value);
+ if(!Array.isArray(v))throw Error();tiles=v;renderSelected();renderList();msg("Mapping loaded. Review before saving.");
+ }catch(ignore){msg("Enter a valid tile list.");}};
+function statusAt(id,message){clear(el(id));text(el(id),message||"");}
+el("save").onclick=function(){if(saving)return;var revision=editRevision,c=connection();c.tiles=JSON.parse(JSON.stringify(tiles));c.camera=el("camera").value;
+ if(!tiles.length){statusAt("save-status","Select at least one control before saving.");return;}
+ saving=true;statusAt("save-status","Validating and saving…");el("save").disabled=true;
+ request("save",c,function(){if(revision!==editRevision){statusAt("save-status","Earlier selection saved. Save again to include your changes.");return;}saved=true;el("token").value="";el("finish").style.display="inline-block";
+ statusAt("save-status","Dashboard saved. Select Finish setup to open it.");
+ },function(error){saving=false;el("save").disabled=false;if(error)statusAt("save-status",error);});};
+el("finish").onclick=function(){request("finish",{},function(){window.location.href="../";},
+ function(error){statusAt("save-status",error);});};
+el("enable").onclick=function(){request("port",{port:Number(el("port").value)},function(){
+ statusAt("lan-status","Port settings saved. Restart this app in Home Assistant before opening the LAN address.");
+ },function(error){statusAt("lan-status",error);});};
+el("pair").onclick=function(){request("pair-code",{},function(r){
+ var host=el("host").value.trim().replace(/^https?:\/\//i,"").replace(/\/$/,""), box=el("pair-result");clear(box);
+ if(/^[a-zA-Z0-9.\-]+$/.test(host))text(box,"Open https://"+host+":"+el("port").value+"/pair");
+ else text(box,"Open your configured HTTPS address followed by /pair.");
+ text(box," · Code: "+r.code+" (5 minutes)");});};
+request("status",{},function(r){el("username").value=r.username||"";el("url").value=r.url||"";
+ tiles=r.tiles||[];savedCamera=r.camera||"";if(savedCamera){opt(el("camera"),savedCamera,savedCamera);el("camera").value=savedCamera;}
+ renderSelected();if(tiles.length)el("dashboard-link").style.display="inline";if(r.haos){el("lan").style.display="block";el("port").value=r.lan_port;
+ el("cert").innerHTML=r.cert_ready?"Certificate files found. Verify trust and hostname on the device.":"Certificate files not found. Install a trusted certificate before enabling LAN HTTPS.";}
+});
+}());
+</script></body></html>

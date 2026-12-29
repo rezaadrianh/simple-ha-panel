@@ -231,6 +231,9 @@ class LiveTests(unittest.TestCase):
         self.ha.states["switch.outlet"]["state"] = "off"
         token = self.confirm("outlet", "on")
         self.assertEqual(self.action("outlet", "on", confirmation=token), "200 OK")
+        # Windows wall-clock resolution can otherwise equal the reservation time.
+        import time
+        time.sleep(.04)
         self.ha.states["switch.outlet"]["state"] = "on"
         self.ha.states["switch.outlet"]["last_reported"] = datetime.now(timezone.utc).isoformat()
         self.panel.state()

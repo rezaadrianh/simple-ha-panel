@@ -1,5 +1,5 @@
 name: Simple HA Panel
-version: "1.0.5"
+version: "1.1.0"
 slug: simple_ha_panel
 homeassistant: "2026.12.0"
 description: Touch friendly Home Assistant control panel
@@ -14,6 +14,7 @@ ingress_port: 8099
 panel_title: Simple HA Panel
 panel_icon: mdi:tablet-dashboard
 panel_admin: true
+hassio_api: true
 ports:
   18443/tcp: null
 ports_description:
@@ -22,12 +23,10 @@ map:
   - type: ssl
   - type: app_config
 options:
-  admin_password: null
-  panel_password: null
   lan_https: false
   controls_read_only: false
 schema:
-  admin_password: "password(16,)"
-  panel_password: "password(16,)"
+  admin_password: "password(16,)?"
+  panel_password: "password(16,)?"
   lan_https: bool
   controls_read_only: bool

@@ -2,6 +2,8 @@ services:
   panel:
     build: ./simple_ha_panel
     user: "10001:10001"
+    environment:
+      PANEL_LOCAL_HTTP: "1"
     ports:
       - "127.0.0.1:8099:8099"
     volumes:

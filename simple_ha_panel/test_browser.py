@@ -1,0 +1,464 @@
+"""Optional Chromium integration checks. Uses only an in-page mock transport."""
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+CHROME = os.environ.get("PANEL_TEST_CHROME") or next((p for p in [
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    shutil.which("chromium"), shutil.which("google-chrome")] if p and Path(p).is_file()), None)
+
+MOCK = r"""
+<script>
+window.testPosts = [];
+var fixtures = [];
+for(var i=0;i<10;i++) {
+  var actions=[{id:"on",enabled:true},{id:"off",enabled:true}];
+  var kind="switch";
+  if(i===2) {kind="media"; actions=["on","off","play","pause","stop","previous","next","volume_up"].map(function(id){return {id:id,enabled:true};});}
+  fixtures.push({id:"t"+i,name:"Tile "+i,group:"Home",kind:kind,state:"off",actions:actions,revision:"r"});
+}
+fixtures[4]={id:"battery",name:"Battery",group:"Home",kind:"sensor",state:"28",unit:"%",device_class:"battery",actions:[]};
+fixtures[8]={id:"number",name:"Number",group:"Home",kind:"entity",state:"3",actions:[],
+ controls:[{id:"cap_value",label:"Value",type:"number",min:0,max:10,step:1,value:3}]};
+fixtures[9]={id:"text",name:"Text",group:"Home",kind:"entity",state:"hello",actions:[],
+ controls:[{id:"cap_text",label:"Text",type:"text",min:0,max:100,value:"hello"}]};
+fixtures[2].actions.push({id:"source",enabled:true,sources:["HDMI","TV"]});
+window.holdState=false;window.held=[];window.failState=false;window.readOnlyState=false;
+window.XMLHttpRequest=function(){
+  var self=this; this.open=function(method,url){self.method=method;self.url=url;};
+  this.setRequestHeader=function(){}; this.abort=function(){};
+  this.send=function(body){
+    var response;
+    if(self.url==="api/state") response={tiles:fixtures,connected:true,read_only:window.readOnlyState};
+    else if(self.url==="api/request-id") response={id:"1234567890123456"};
+    else if(self.url==="api/confirm") response={confirmation:"test"};
+    else if(self.url==="api/action"){
+      var payload=JSON.parse(body);window.testPosts.push(payload);response={accepted:true};
+      fixtures.forEach(function(tile){
+        if(tile.id!==payload.id)return;
+        if(payload.action==="brightness")tile.brightness=payload.brightness;
+        (tile.controls||[]).forEach(function(control){if(control.id===payload.action)control.value=payload.value;});
+      });
+    }
+    else throw Error("Unexpected mock request "+self.url);
+    var raw=JSON.stringify(response);
+    function deliver(){self.status=200;self.responseText=raw;if(self.onload)self.onload();}
+    if(self.url==="api/state" && window.failState){setTimeout(function(){if(self.onerror)self.onerror();},0);return;}
+    if(self.url==="api/state" && window.holdState){window.held.push(deliver);return;}
+    setTimeout(deliver,0);
+  };
+};
+</script>
+"""
+
+CHECKS = r"""
+<script>
+setTimeout(function(){
+ var output=document.createElement("pre");output.id="browser-test-result";document.body.appendChild(output);
+ try {
+  function check(ok,msg){if(!ok)throw Error(msg);}
+  function wait(fn){setTimeout(fn,80);}
+  var shell=document.querySelector(".shell");shell.style.width="570px";shell.style.maxWidth="none";
+  window.__panelTest.layout();
+  var cards=document.querySelectorAll(".grid .tile");
+  check(cards.length===10,"fixture tiles");
+  function pos(i){return {x:parseFloat(cards[i].style.left),y:parseFloat(cards[i].style.top),h:cards[i].offsetHeight};}
+  check(pos(0).x===pos(5).x && pos(1).x===pos(6).x && pos(2).x===pos(7).x,"column pairing");
+  check(pos(5).y < pos(7).y && pos(6).y===pos(5).y,"independent heights");
+  check(cards[4].querySelector(".sensor-value").textContent==="28%","battery unit");
+  [0,11,12,16,17,18,19,23].forEach(function(h,i){
+   check(window.__panelTest.greeting(h)===["Good Morning","Good Morning","Good Afternoon","Good Afternoon",
+    "Good Evening","Good Evening","Good Night","Good Night"][i],"greeting "+h);
+  });
+  var format=document.getElementById("clock-format");format.value="12";format.dispatchEvent(new Event("change"));
+  check(window.__panelTest.time(new Date(2020,0,1,0,0))==="12:00 AM","midnight");
+  check(window.__panelTest.time(new Date(2020,0,1,12,0))==="12:00 PM","noon");
+  check(JSON.parse(localStorage.getItem("home-panel-settings-v1")).clockFormat==="12","clock persistence");
+  shell.style.width="350px";window.__panelTest.layout();
+  cards=document.querySelectorAll(".grid .tile");
+  check(pos(0).x===pos(3).x,"narrow layout");
+  var size=document.getElementById("tile-size");size.value="150";size.dispatchEvent(new Event("input"));
+  check(pos(0).x===pos(2).x,"scaled layout");
+  document.getElementById("settings-open").click();
+  check(document.querySelectorAll(".color-swatch").length>=6,"settings colors");
+  document.querySelector(".color-swatch").click();
+  check(!!document.querySelector(".color-wheel"),"spectrum picker");
+  document.querySelector(".settings-tile button[aria-expanded]").click();
+  check(document.querySelectorAll(".setting-action-row select").length>0,"action settings");
+  var hex=document.querySelector(".color-entry input");hex.value="#123456";hex.dispatchEvent(new Event("change"));
+  check(JSON.parse(localStorage.getItem("home-panel-settings-v1")).colors["--text-color"]==="#123456","color persistence");
+  document.getElementById("settings-close").click();
+  check(window.testPosts.length===0,"no automatic action");
+  size.value="100";size.dispatchEvent(new Event("input"));
+  [320,375,480,667,900].forEach(function(width){
+    [85,100,180].forEach(function(scale){
+      shell.style.width=width+"px";size.value=scale;size.dispatchEvent(new Event("input"));
+      window.__panelTest.layout();
+      var group=document.querySelector(".grid"), tiles=group.querySelectorAll(".tile"), max=group.clientWidth;
+      for(var j=0;j<tiles.length;j++){
+        var left=parseFloat(tiles[j].style.left), w=parseFloat(tiles[j].style.width);
+        check(left>=0 && left+w<=max+1,"horizontal bounds "+width+"/"+scale);
+        for(var k=0;k<j;k++){
+          var other=tiles[k], x=parseFloat(other.style.left), y=parseFloat(other.style.top);
+          if(Math.abs(x-left)<1)check(parseFloat(tiles[j].style.top)>=y+other.offsetHeight,"no overlap");
+        }
+      }
+    });
+  });
+  size.value="100";size.dispatchEvent(new Event("input"));
+  var slider=document.querySelector(".tile.entity .cap-control input");
+  check(!!slider,"capability slider");slider.value="4";slider.dispatchEvent(new Event("change"));
+  wait(function(){
+   try {
+    check(window.testPosts.length===1 && window.testPosts[0].action==="cap_value" &&
+     window.testPosts[0].value===4,"one mocked action");
+    var textInput=document.querySelector('.tile.entity input[aria-label="Text Text"]');
+    var source=document.querySelector('.tile.media select');
+    check(!!textInput && !!source,"editable controls");
+    textInput.focus();textInput.value="draft text";textInput.dispatchEvent(new Event("input"));textInput.setSelectionRange(2,5);
+    source.value="TV";fixtures[0].state="on";
+    window.__panelTest.refresh();
+    wait(function(){try{
+      check(document.querySelector('.tile.entity input[aria-label="Text Text"]')===textInput,"same input node");
+      check(document.activeElement===textInput && textInput.value==="draft text" &&
+       textInput.selectionStart===2 && textInput.selectionEnd===5,"draft and caret retained");
+      check(document.querySelector('.tile.media select')===source && source.value==="TV","source retained");
+      check(window.testPosts.length===1,"poll never submits");
+      window.failState=true;window.__panelTest.refresh();
+      wait(function(){try{
+        check(document.querySelector('.tile.entity input[aria-label="Text Text"]')===textInput,"offline keeps node");
+        check(textInput.disabled && textInput.value==="draft text","offline locks and preserves draft");
+        window.failState=false;window.holdState=true;window.__panelTest.refresh();
+        check(window.held.length===1,"held request");
+        window.holdState=false;fixtures[0].state="off";window.__panelTest.wake();
+        wait(function(){try{
+          window.held[0]();
+          check(!textInput.disabled && textInput.value==="draft text","reconnect preserves draft");
+          check(document.querySelector('.tile .state').textContent==="Off","late response ignored");
+          window.readOnlyState=true;window.__panelTest.refresh();
+          wait(function(){try{
+          check(document.querySelector(".tile .actions button").disabled,"read-only change locks actions");
+          window.__panelTest.sleep();check(!document.getElementById("standby-screen").hidden,"standby");
+          document.getElementById("standby-screen").click();
+          check(document.getElementById("standby-screen").hidden,"wake");
+          check(window.testPosts.length===1,"wake never submits");
+          output.textContent="PASS";
+          }catch(e){output.textContent="FAIL: "+e.message;}});
+        }catch(e){output.textContent="FAIL: "+e.message;}});
+      }catch(e){output.textContent="FAIL: "+e.message;}});
+    }catch(e){output.textContent="FAIL: "+e.message;}});
+   }catch(e){output.textContent="FAIL: "+e.message;}
+  });
+ } catch(e){output.textContent="FAIL: "+e.message;}
+},150);
+</script>
+"""
+
+LAYOUT_COLOR_CHECKS = r"""
+<script>
+setTimeout(function(){
+  var output=document.createElement("pre");output.id="browser-test-result";document.body.appendChild(output);
+  function check(ok,message){if(!ok)throw Error(message);}
+  function step(fn,delay){setTimeout(function(){try{fn();}catch(e){output.textContent="FAIL: "+e.message;}},delay||80);}
+  function byId(id){return document.getElementById(id);}
+  function tiles(){return document.querySelectorAll(".grid .tile");}
+  function luminance(color) {
+    var channels=color.match(/[\d.]+/g).slice(0,3).map(function(value){
+      var linear=Number(value)/255;
+      return linear<=0.04045?linear/12.92:Math.pow((linear+0.055)/1.055,2.4);
+    });
+    return 0.2126*channels[0]+0.7152*channels[1]+0.0722*channels[2];
+  }
+  function legible(button) {
+    var style=getComputedStyle(button), text=luminance(style.color), fill=luminance(style.backgroundColor);
+    return style.opacity==="1" && style.backgroundColor.indexOf("rgb(")===0 &&
+      (Math.max(text,fill)+0.05)/(Math.min(text,fill)+0.05)>=4.5 &&
+      button.offsetWidth>=44 && button.offsetHeight>=44;
+  }
+  function edit(){byId("settings-open").click();byId("layout-open").click();}
+  function mouse(target,type,event){target.dispatchEvent(new MouseEvent(type,{bubbles:true,button:0,
+    clientX:event.left+22,clientY:event.top+20,cancelable:true}));}
+  function touch(target,type,rect){
+    var event=new Event(type,{bubbles:true,cancelable:true});
+    var point={identifier:17,clientX:rect.left+22,clientY:rect.top+20};
+    Object.defineProperty(event,"changedTouches",{value:[point]});
+    Object.defineProperty(event,"touches",{value:type==="touchend"?[]:[point]});
+    target.dispatchEvent(event);
+  }
+  step(function(){
+    var first=tiles()[0], second=tiles()[1], initial=byId("tiles").textContent;
+    var before=JSON.parse(localStorage.getItem("home-panel-settings-v1")||"{}");
+    edit();
+    check(!byId("layout-tools").hidden && first.querySelector(".actions button").disabled,"layout locks controls");
+    check(legible(byId("layout-cancel")) && legible(byId("layout-done")),"toolbar buttons have readable contrast");
+    check([].every.call(first.querySelectorAll(".tile-move button"),legible),"move buttons are legible, including disabled arrows");
+    check(parseFloat(getComputedStyle(first.querySelector(".drag-handle")).fontSize)>=16,"move glyphs are large enough");
+    var handle=first.querySelector(".drag-handle"), source=handle.getBoundingClientRect(), target=second.getBoundingClientRect();
+    mouse(handle,"mousedown",source);
+    mouse(document,"mousemove",target);
+    check(second.classList.contains("drop-target"),"drop target highlighted");
+    mouse(document,"mouseup",target);
+    check(tiles()[0]===second && tiles()[1]===first,"drag moves keyed card");
+    check(window.testPosts.length===0,"layout never posts");
+    step(function(){
+      byId("layout-cancel").click();
+      check(tiles()[0]===first,"Cancel restores order");
+      check(JSON.stringify(JSON.parse(localStorage.getItem("home-panel-settings-v1")||"{}"))===JSON.stringify(before),
+        "Cancel leaves preferences intact");
+      edit();
+      first.querySelector('.tile-move button:last-child').click();
+      byId("layout-done").click();
+      var saved=JSON.parse(localStorage.getItem("home-panel-settings-v1"));
+      check(saved.order[0]==="t1" && saved.order[1]==="t0","Done persists order");
+      var swatch=first.querySelector(".lamp-swatch");
+      check(swatch && swatch.style.backgroundColor==="rgb(10, 20, 30)","swatch shows HA value");
+      swatch.click();
+      check(!byId("lamp-color-view").hidden && byId("lamp-color-apply").disabled,"picker starts with no draft change");
+      check(!!byId("lamp-color-picker").querySelector(".color-wheel"),"device picker uses color wheel");
+      byId("lamp-color-presets").children[0].click();
+      check(window.testPosts.length===0,"picking color sends no POST");
+      byId("lamp-color-cancel").click();
+      check(window.testPosts.length===0 && byId("lamp-color-view").hidden,"color Cancel");
+      swatch.click();byId("lamp-color-presets").children[2].click();
+      fixtures[0].controls[0].value="#182836";window.__panelTest.refresh();
+      step(function(){
+        check(swatch.style.backgroundColor==="rgb(24, 40, 54)","poll updates reported swatch");
+        byId("lamp-color-apply").click();byId("lamp-color-apply").click();
+        step(function(){
+          check(window.testPosts.length===1 && window.testPosts[0].value==="#3478f6","Apply sends one draft color");
+          var brightness=first.querySelector(".brightness");
+          brightness.value="35";brightness.dispatchEvent(new Event("input"));brightness.dispatchEvent(new Event("change"));
+          step(function(){
+            check(window.testPosts.length===2 && window.testPosts[1].brightness===35,"one brightness POST");
+            fixtures[0].brightness=72;window.__panelTest.refresh();
+            step(function(){
+              check(brightness.value==="72","brightness follows external HA change after submit");
+              window.holdState=true;
+              second.querySelector(".actions button").click();
+              step(function(){
+                check(window.testPosts.length===3 && window.held.length===1,"action verification held");
+                Object.defineProperty(document,"hidden",{configurable:true,value:true});
+                document.dispatchEvent(new Event("visibilitychange"));
+                Object.defineProperty(document,"hidden",{configurable:true,value:false});
+                window.holdState=false;fixtures[1].state="on";
+                document.dispatchEvent(new Event("visibilitychange"));window.held[0]();
+                step(function(){
+                  check(!second.querySelectorAll(".actions button")[1].disabled,"controls reopen after canceled verification");
+                  check(window.testPosts.length===3,"resume never replays");
+                  window.readOnlyState=true;window.__panelTest.refresh();
+                  step(function(){
+                    check(byId("status").textContent.indexOf("Read only")!==-1,"visible read-only reason");
+                    var canvas=HTMLCanvasElement.prototype.getContext;
+                    HTMLCanvasElement.prototype.getContext=function(){return null;};
+                    swatch.click();byId("lamp-color-presets").children[0].click();
+                    HTMLCanvasElement.prototype.getContext=canvas;
+                    check(!!byId("lamp-color-picker").querySelector('input[aria-label="Red"]'),"non-canvas RGB fallback");
+                    check(byId("lamp-color-apply").disabled,"read-only color cannot apply");
+                    byId("lamp-color-cancel").click();edit();
+                    check(!byId("layout-tools").hidden,"read-only allows local layout editing");
+                    var touchHandle=second.querySelector(".drag-handle");
+                    var touchSource=touchHandle.getBoundingClientRect(), touchTarget=first.getBoundingClientRect();
+                    touch(touchHandle,"touchstart",touchSource);
+                    touch(document,"touchmove",touchTarget);
+                    touch(document,"touchend",touchTarget);
+                    check(tiles()[0]===first,"touch reorders in read-only");
+                    second.querySelector(".actions button").click();
+                    step(function(){
+                      byId("layout-cancel").click();
+                      check(tiles()[0]===second,"touch cancel restores saved order");
+                      check(window.testPosts.length===3,"blocked actions add no POST");
+                      output.textContent="PASS";
+                    },350);
+                  });
+                });
+              });
+            });
+          });
+        });
+      });
+    },350);
+  });
+},150);
+</script>
+"""
+
+WIZARD_MOCK = r"""
+<script>
+window.wizardSaves=[];window.wizardErrors=[];
+window.onerror=function(message){window.wizardErrors.push(String(message));};
+window.XMLHttpRequest=function(){
+ var x=this, path;
+ this.open=function(method,url){path=url;};this.setRequestHeader=function(){};
+ this.abort=function(){};
+ this.send=function(body){
+  var data=JSON.parse(body), result={}, delay=0;
+  if(path==="api/status")result={username:"test",url:"http://initial",tiles:[],camera:"camera.old",haos:false};
+  else if(path==="api/catalog"){
+   var name=data.url==="http://old"?"Old":"New";delay=name==="Old"?100:5;
+   result={tiles:[{id:name.toLowerCase(),name:name,group:"Devices",kind:"switch",
+    actions:{on:{entity:"switch."+name.toLowerCase(),service:"switch.turn_on"}}}],
+    items:[{entity:"switch."+name.toLowerCase(),name:name}],cameras:[{entity:"camera.old",name:"Camera"}]};
+  } else if(path==="api/registry")result={registry:{"switch.new":{area:"Room",device:"Device"}}};
+  else if(path==="api/dashboards")result={dashboards:[{path:"lovelace",title:"Overview"}]};
+  else if(path==="api/views")result={views:[]};
+  else if(path==="api/save"){window.wizardSaves.push(data);result={saved:true};delay=40;}
+  else throw Error("Unexpected mock request "+path);
+  setTimeout(function(){x.status=200;x.responseText=JSON.stringify(result);x.readyState=4;
+    if(x.onreadystatechange)x.onreadystatechange();},delay);
+ };
+};
+</script>
+"""
+
+RESIZE_CHECKS = r"""
+<script>
+setTimeout(function () {
+  var out=document.createElement("pre");out.id="browser-test-result";document.body.appendChild(out);
+  var shell=document.querySelector(".shell"), key="home-panel-settings-v1", api=window.__panelTest;
+  function check(ok,message){if(!ok)throw Error(message);}
+  function el(id){return document.getElementById(id);}
+  function open(){el("settings-open").click();el("layout-open").click();}
+  function set(input,value){input.value=value;input.dispatchEvent(new Event("change"));}
+  function width(px){shell.style.width=px+"px";api.layout();}
+  function mouse(target,type,x,y){target.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button:0,clientX:x,clientY:y}));}
+  try {
+    shell.style.maxWidth="none";width(660);
+    var tv=document.querySelector(".tile.media"), initial=tv.offsetWidth, resize=tv.querySelector(".resize-handle");
+    var panel=tv.querySelector(".tile-resize-panel"), columns=panel.querySelector("select"), height=panel.querySelector("input");
+    check(panel.hidden,"size panel hidden in normal mode");
+    open();resize.click();set(columns,3);set(height,480);api.layout();
+    check(tv.offsetWidth>=initial*2.9 && tv.offsetHeight>=480,"independent size draft");
+    el("layout-cancel").click();api.layout();
+    check(tv.offsetWidth===initial && panel.hidden,"cancel restores size and closes editor");
+    open();resize.click();set(columns,2);set(height,400);
+    el("layout-done").click();api.layout();
+    check(JSON.parse(localStorage.getItem(key)).sizes.t2.width===2 &&
+      JSON.parse(localStorage.getItem(key)).sizes.t2.height===400,"save dimensions");
+    var widthTwo=tv.offsetWidth;
+    [85,100,180].forEach(function(scale){
+      set(el("tile-size"),scale);
+      [320,375,480,667,900].forEach(function(px){
+        width(px);
+        var group=document.querySelector(".grid"), cards=group.querySelectorAll(".tile");
+        var surface=group.getBoundingClientRect();
+        for(var i=0;i<cards.length;i++){
+          var a=cards[i].getBoundingClientRect();
+          check(a.left>=surface.left-1 && a.right<=surface.right+1,"tile bounds "+px+"/"+scale);
+          for(var j=0;j<i;j++){
+            var b=cards[j].getBoundingClientRect();
+            check(Math.min(a.right,b.right)-Math.max(a.left,b.left)<=1 ||
+              Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)<=1,"no rectangle overlap");
+          }
+        }
+      });
+    });
+    set(el("tile-size"),100);
+    width(175);check(tv.offsetWidth===document.querySelector(".grid").clientWidth,"fits one column");
+    width(660);check(tv.offsetWidth===widthTwo,"restores requested width after rotation");
+    open();api.layout();
+    var point=resize.getBoundingClientRect();
+    mouse(resize,"mousedown",point.left+10,point.top+10);
+    mouse(document,"mousemove",point.left+10+tv._layoutStep,point.top+35);
+    mouse(document,"mouseup",point.left+10+tv._layoutStep,point.top+35);
+    api.layout();check(tv.offsetWidth>widthTwo,"corner drag spans one more column");
+    setTimeout(function(){
+      try {
+        resize.click();panel.querySelector("button").click();el("layout-done").click();api.layout();
+        check(!JSON.parse(localStorage.getItem(key)).sizes.t2 && tv.offsetWidth===initial,"reset to one column and automatic height");
+        check(window.testPosts.length===0,"resizes never post actions");
+        out.textContent="PASS";
+      }catch(e){out.textContent="FAIL: "+e.message;}
+    },350);
+  }catch(e){out.textContent="FAIL: "+e.message;}
+},150);
+</script>
+"""
+
+WIZARD_CHECKS = r"""
+<script>
+setTimeout(function(){
+ var output=document.createElement("pre");output.id="browser-test-result";document.body.appendChild(output);
+ function check(ok,msg){if(!ok)throw Error(msg);}
+ function later(fn){setTimeout(function(){try{fn();}catch(e){output.textContent="FAIL: "+e.message;}},150);}
+ try{
+  document.getElementById("url").value="http://old";document.getElementById("connect").click();
+  document.getElementById("url").value="http://new";document.getElementById("connect").click();
+  later(function(){
+   var list=document.getElementById("list");
+   check(list.textContent.indexOf("New")>=0 && list.textContent.indexOf("Old")<0,"late catalog ignored");
+   var camera=document.getElementById("camera");camera.value="";camera.dispatchEvent(new Event("change"));
+   document.getElementById("connect").click();
+   later(function(){
+    check(camera.value==="","explicit no camera preserved");
+    var selected=list.querySelector("input[type=checkbox]");check(!!selected,"selectable catalog");
+    selected.checked=true;selected.dispatchEvent(new Event("change"));
+    check(document.getElementById("selected").textContent.indexOf("Up")>=0,"selection and reorder");
+    document.getElementById("save").click();document.getElementById("save").click();
+    later(function(){
+     check(window.wizardSaves.length===1 && window.wizardSaves[0].camera==="","one save snapshot");
+     check(document.getElementById("finish").style.display!=="none","save feedback");
+     check(window.wizardErrors.length===0,"no console errors");
+     output.textContent="PASS";
+    });
+   });
+  });
+ }catch(e){output.textContent="FAIL: "+e.message;}
+},100);
+</script>
+"""
+
+
+def main():
+    if not CHROME:
+        raise SystemExit("Set PANEL_TEST_CHROME to a Chromium browser executable.")
+    source = (ROOT / "index.html").read_text(encoding="utf-8")
+    source = source.replace("<script>\n(function", MOCK + "<script>\n(function", 1)
+    source = source.replace("  applyColors(); applyTileSize(); updateGreeting();",
+        "  window.__panelTest={layout:layout,greeting:greetingForHour,time:timeLabel,refresh:refresh,wake:refreshAfterWake,sleep:sleep};\n"
+        "  applyColors(); applyTileSize(); updateGreeting();", 1)
+    dashboard = source.replace("</body>", CHECKS + "</body>")
+    light_fixture = r"<script>fixtures[0].kind='light';fixtures[0].state='on';fixtures[0].brightness=10;fixtures[0].brightnessConfigured=true;fixtures[0].controls=[{id:'cap_rgb',label:'Color',type:'color',value:'#0a141e',enabled:true}];</script>"
+    layout = source.replace("<script>\n(function", light_fixture + "<script>\n(function", 1)
+    layout = layout.replace("</body>", LAYOUT_COLOR_CHECKS + "</body>")
+    wizard = (ROOT / "wizard.html").read_text(encoding="utf-8")
+    wizard = wizard.replace("<script>\n(function", WIZARD_MOCK + "<script>\n(function", 1)
+    wizard = wizard.replace("</body>", WIZARD_CHECKS + "</body>")
+    resize = source.replace("</body>", RESIZE_CHECKS + "</body>")
+    saved = source.replace("<script>\n(function", """<script>
+localStorage.setItem("home-panel-settings-v1", JSON.stringify({sizes:{t2:{width:2,height:400}},tileSize:100}));
+</script><script>\n(function""", 1)
+    saved = saved.replace("</body>", """<script>
+setTimeout(function () {
+  var shell=document.querySelector(".shell"), tv=document.querySelector(".tile.media");
+  shell.style.maxWidth="none";shell.style.width="660px";window.__panelTest.layout();
+  var out=document.createElement("pre");out.id="browser-test-result";
+  out.textContent=tv && tv.offsetWidth>1.9*document.querySelector(".tile.switch").offsetWidth &&
+    tv.offsetHeight>=400 && window.testPosts.length===0 ? "PASS" : "FAIL: saved size startup";
+  document.body.appendChild(out);
+},150);
+</script></body>""")
+    for name, content in (("dashboard", dashboard), ("layout and color", layout), ("tile resize", resize),
+                          ("saved tile sizes", saved), ("wizard", wizard)):
+      with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        page = Path(tmp) / "test.html"
+        page.write_text(content, encoding="utf-8")
+        command = [CHROME, "--headless", "--disable-gpu", "--no-first-run",
+                   "--disable-background-networking", "--user-data-dir=" + str(Path(tmp) / "profile"),
+                   "--virtual-time-budget=2500", "--dump-dom", page.as_uri()]
+        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", timeout=45,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        marker = '<pre id="browser-test-result">'
+        if marker not in result.stdout:
+            raise SystemExit("Browser did not complete checks: " + result.stderr[-800:])
+        value = result.stdout.split(marker, 1)[1].split("</pre>", 1)[0]
+        print("Browser checks", name + ":", value)
+        if value != "PASS": raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()
