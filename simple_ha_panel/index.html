@@ -262,6 +262,7 @@ html.standby-active, html.standby-active body { background: #000; }
 .editing-layout .drag-handle { -webkit-animation:tile-wiggle .24s ease-in-out 3 alternate; animation:tile-wiggle .24s ease-in-out 3 alternate; }
 .editing-layout .tile.drag-source { opacity:.64; }
 .editing-layout .tile.drop-target { outline:3px solid #fff; }
+.editing-layout .tile.resize-match { outline:2px solid #d5f7b6; }
 .layout-drop-space { display:none; position:absolute; left:0; right:0; top:100%; height:180px;
   pointer-events:none; border:1px dashed #547d72; border-radius:8px; }
 .editing-layout { padding-bottom:180px; }
@@ -312,6 +313,7 @@ html.standby-active, html.standby-active body { background: #000; }
       <label>Minimum height (px at 100%)
         <input id="layout-height" type="number" min="76" max="640" step="1" placeholder="Auto">
       </label>
+      <button type="button" id="layout-match-height">Match neighbor</button>
       <button type="button" id="layout-reset-size">Reset size</button>
       <button type="button" id="layout-auto-place">Auto place</button>
     </div>
@@ -391,7 +393,8 @@ html.standby-active, html.standby-active body { background: #000; }
     value = value || {};
     return {
       width:typeof value.width === "number" && value.width >= 1 && value.width <= 3 ? Math.round(value.width) : 1,
-      height:typeof value.height === "number" && value.height >= 76 && value.height <= 640 ? Math.round(value.height) : 0
+      height:typeof value.height === "number" && value.height >= 76 && value.height <= 640 ?
+        Math.round(value.height * 100) / 100 : 0
     };
   }
   function normalizeTileSize(size) {
@@ -623,6 +626,7 @@ html.standby-active, html.standby-active body { background: #000; }
         }
       }
     }
+    syncMatchHeight();
   }
   function scheduleLayout() {
     clearTimeout(layoutTimer); layoutTimer = setTimeout(layout, 20);
@@ -1336,10 +1340,12 @@ html.standby-active, html.standby-active body { background: #000; }
   var layoutEarlier = document.getElementById("layout-earlier"), layoutLater = document.getElementById("layout-later");
   var layoutResize = document.getElementById("layout-resize"), layoutSizePanel = document.getElementById("layout-size-panel");
   var layoutWidth = document.getElementById("layout-width"), layoutHeight = document.getElementById("layout-height");
+  var layoutMatchHeight = document.getElementById("layout-match-height");
   var layoutAutoPlace = document.getElementById("layout-auto-place"), selectedTile = null;
   function setSizePanel(open) {
     layoutSizePanel.hidden = !open;
     layoutResize.setAttribute("aria-expanded",String(open));
+    syncMatchHeight();
   }
   function selectLayoutTile(id) {
     if (selectedTile !== id) {
@@ -1358,8 +1364,52 @@ html.standby-active, html.standby-active body { background: #000; }
     if (!card) { setSizePanel(false); return; }
     var size = tileSizeFor(selectedTile);
     if (document.activeElement !== layoutWidth) layoutWidth.value = size.width;
-    if (document.activeElement !== layoutHeight) layoutHeight.value = size.height || "";
+    if (document.activeElement !== layoutHeight) layoutHeight.value = size.height ? Math.round(size.height) : "";
     layoutAutoPlace.disabled = !tilePlacementFor(selectedTile);
+    syncMatchHeight();
+  }
+  function neighborHeights(card, scale) {
+    var rect = card.getBoundingClientRect(), gap = Math.round(6 * scale);
+    var neighbors = card.parentNode.querySelectorAll(".tile"), heights = [];
+    for (var i = 0; i < neighbors.length; i++) {
+      var neighbor = neighbors[i];
+      if (neighbor === card) continue;
+      var edge = neighbor.getBoundingClientRect();
+      if (Math.abs(edge.top - rect.top) > Math.round(10 * scale)) continue;
+      if (Math.min(Math.abs(edge.left - rect.right),Math.abs(rect.left - edge.right)) > gap + 2) continue;
+      heights.push({id:neighbor._tile.id, pixels:Math.round(edge.bottom - rect.top)});
+    }
+    return heights;
+  }
+  function closestHeight(heights, requested, minimum, maximum, tolerance) {
+    var match = null;
+    heights.forEach(function (height) {
+      if (height.pixels < minimum || height.pixels > maximum) return;
+      var distance = Math.abs(height.pixels - requested);
+      if (distance <= tolerance && (!match || distance < Math.abs(match.pixels - requested))) match = height;
+    });
+    return match;
+  }
+  function minimumResizeHeight(card, scale) {
+    var previous = card.style.minHeight;
+    card.style.minHeight = Math.round(76 * scale) + "px";
+    var minimum = card.offsetHeight;
+    card.style.minHeight = previous;
+    return minimum;
+  }
+  function resizeHeightValue(pixels, scale) {
+    return Math.max(76,Math.min(640,pixels / scale));
+  }
+  function heightMatchFor(card) {
+    var scale = settings.tileSize / 100;
+    return closestHeight(neighborHeights(card,scale),card.offsetHeight,minimumResizeHeight(card,scale),
+      Math.round(640 * scale),Infinity);
+  }
+  function syncMatchHeight() {
+    if (!editOrder || layoutSizePanel.hidden) return;
+    var card = cardNodes[selectedTile];
+    var match = card && card.parentNode && heightMatchFor(card);
+    layoutMatchHeight.disabled = !match || match.pixels === card.offsetHeight;
   }
   function openLayout() {
     if (sending || editOrder) return;
@@ -1521,8 +1571,17 @@ html.standby-active, html.standby-active body { background: #000; }
       if (drag.columns > 1 && Math.abs(dx) >= drag.step / 2) {
         width = Math.max(1, Math.min(3, drag.columns, Math.min(width, drag.columns) + Math.round(dx / drag.step)));
       }
-      var delta = Math.round(dy / (24 * drag.scale)) * 24;
-      var height = delta ? Math.max(76, Math.min(640, Math.round(drag.height + delta))) : drag.size.height;
+      var height = drag.size.height, match = null;
+      if (Math.abs(dy) >= Math.round(8 * drag.scale)) {
+        var requested = drag.height + dy;
+        if (width === drag.size.width) {
+          match = closestHeight(drag.neighborHeights,requested,drag.minimum,Math.round(640 * drag.scale),
+            Math.round(16 * drag.scale));
+        }
+        height = match ? resizeHeightValue(match.pixels,drag.scale) :
+          Math.max(76,Math.min(640,Math.round(requested / (8 * drag.scale)) * 8));
+      }
+      setResizeMatch(match ? match.id : null);
       setTileSize(drag.id, {width:width, height:height});
       return;
     }
@@ -1535,9 +1594,16 @@ html.standby-active, html.standby-active body { background: #000; }
     }
     drag.point = point; showDropTarget();
   }
+  function setResizeMatch(id) {
+    if (drag.resizeMatch === id) return;
+    if (cardNodes[drag.resizeMatch]) setClass(cardNodes[drag.resizeMatch],"resize-match",false);
+    drag.resizeMatch = id;
+    if (cardNodes[id]) setClass(cardNodes[id],"resize-match",true);
+  }
   function cancelDrag(keepResize) {
     if (!drag) return;
     clearInterval(drag.scroll);
+    if (drag.resize) setResizeMatch(null);
     if (drag.active) lastDrag = Date.now();
     if (drag.resize && drag.active && keepResize !== true && editSizes) setTileSize(drag.id, drag.size);
     if (cardNodes[drag.id]) setClass(cardNodes[drag.id], "drag-source", false);
@@ -1606,8 +1672,17 @@ html.standby-active, html.standby-active body { background: #000; }
   });
   layoutHeight.addEventListener("change",function () {
     var value = Number(layoutHeight.value);
-    setTileSize(selectedTile,{width:tileSizeFor(selectedTile).width, height:value ? Math.min(640,Math.max(76,value)) : 0});
+    setTileSize(selectedTile,{width:tileSizeFor(selectedTile).width, height:value ? Math.min(640,Math.max(76,Math.round(value))) : 0});
     layoutHeight.value = tileSizeFor(selectedTile).height || "";
+  });
+  layoutMatchHeight.addEventListener("click",function () {
+    var card = cardNodes[selectedTile];
+    if (!editOrder || !card || !card.parentNode) return;
+    var match = heightMatchFor(card);
+    if (!match) return;
+    setTileSize(selectedTile,{width:tileSizeFor(selectedTile).width, height:resizeHeightValue(match.pixels,settings.tileSize / 100)});
+    layoutStatus.textContent = card._tile.name + " matches the neighboring tile.";
+    layoutResize.focus();
   });
   document.getElementById("layout-reset-size").addEventListener("click",function () { setTileSize(selectedTile,null); });
   layoutAutoPlace.addEventListener("click",function () {
@@ -1631,7 +1706,9 @@ html.standby-active, html.standby-active body { background: #000; }
       if (!card._layoutStep || !startDrag(event,tile.id)) return;
       drag.resize = true; drag.size = tileSizeFor(tile.id);
       drag.scale = settings.tileSize / 100; drag.step = card._layoutStep; drag.columns = card._layoutColumns;
-      drag.height = drag.size.height || card.offsetHeight / drag.scale;
+      drag.height = card.offsetHeight;
+      drag.minimum = minimumResizeHeight(card,drag.scale);
+      drag.neighborHeights = neighborHeights(card,drag.scale);
     }
     move.addEventListener("mousedown",beginMove); move.addEventListener("touchstart",beginMove);
     resize.addEventListener("mousedown",beginResize); resize.addEventListener("touchstart",beginResize);
@@ -1788,6 +1865,7 @@ html.standby-active, html.standby-active body { background: #000; }
     if (editOrder && selectedTile === tile.id) cls += " layout-selected";
     if (drag && drag.active && drag.id === tile.id) cls += " drag-source";
     if (drag && drag.active && drag.target === tile.id && drag.id !== tile.id) cls += " drop-target";
+    if (drag && drag.resizeMatch === tile.id) cls += " resize-match";
     if (card.className !== cls) card.className = cls;
     var state = card._state, value = stateLabel(tile), stateClass = "state";
     if ((tile.kind === "sensor" || tile.kind === "entity") && ["unknown","unavailable","private"].indexOf(tile.state) < 0) {

@@ -403,6 +403,54 @@ setTimeout(function () {
 </script>
 """
 
+HEIGHT_SNAP_CHECKS = r"""
+<script>
+setTimeout(async function () {
+  var out=document.createElement("pre");out.id="browser-test-result";document.body.appendChild(out);
+  var api=window.__panelTest, shell=document.querySelector(".shell"), key="home-panel-settings-v1";
+  function check(ok,message){if(!ok)throw Error(message);}
+  function el(id){return document.getElementById(id);}
+  function open(){el("settings-open").click();el("layout-open").click();api.layout();}
+  function width(px){shell.style.width=px+"px";api.layout();}
+  function settle(){return new Promise(function(resolve){setTimeout(resolve,350);});}
+  function touch(target,type,x,y){
+    var event=new Event(type,{bubbles:true,cancelable:true});
+    event.changedTouches=[{clientX:x,clientY:y,identifier:9}];event.touches=event.changedTouches;
+    target.dispatchEvent(event);
+  }
+  function bottom(tile){return parseFloat(tile.style.top)+tile.offsetHeight;}
+  try {
+    shell.style.maxWidth="none";width(667);
+    var cards=document.querySelectorAll(".tile"), left=cards[0], source=cards[1], right=cards[2];
+    var original=source.offsetHeight, peerHeight=left.offsetHeight, tvHeight=cards[3].offsetHeight;
+    check(original>peerHeight && right.offsetHeight===peerHeight,"fixture has one uneven tile");
+    open();source.querySelector(".drag-handle").click();
+    var handle=source.querySelector(".resize-handle"), start=handle.getBoundingClientRect();
+    var x=start.left+10, y=start.top+10, dy=peerHeight-original+4;
+    touch(handle,"touchstart",x,y);
+    touch(document,"touchmove",x,y+dy);api.layout();
+    check(bottom(source)===bottom(left) && bottom(source)===bottom(right),"touch resize snaps to both neighbors");
+    check(!!document.querySelector(".resize-match"),"resize highlights the matched tile");
+    touch(document,"touchend",x,y+dy);
+    check(!document.querySelector(".resize-match"),"ending resize clears the highlight");
+    await settle();el("layout-cancel").click();api.layout();
+    check(source.offsetHeight===original,"Cancel restores the previous height");
+    open();source.querySelector(".drag-handle").click();el("layout-resize").click();
+    check(!el("layout-match-height").disabled,"height matching is available in Resize");
+    el("layout-match-height").click();api.layout();
+    check(source.offsetHeight===peerHeight && cards[3].offsetHeight===tvHeight,"matches only the selected tile");
+    el("layout-done").click();api.layout();
+    var size=JSON.parse(localStorage.getItem(key)).sizes.t1;
+    check(size.width===1 && Math.round(size.height*1.25)===peerHeight,"saved height matches at fractional scale");
+    width(375);
+    check(bottom(source)===bottom(left),"matching peers stay even after responsive layout");
+    check(window.testPosts.length===0,"matching and resizing never post device actions");
+    out.textContent="PASS";
+  }catch(error){out.textContent="FAIL: "+error.message;}
+},150);
+</script>
+"""
+
 PLACEMENT_AND_BUTTON_CHECKS = r"""
 <script>
 setTimeout(async function () {
@@ -661,6 +709,17 @@ def main():
     wizard = wizard.replace("<script>\n(function", WIZARD_MOCK + "<script>\n(function", 1)
     wizard = wizard.replace("</body>", WIZARD_CHECKS + "</body>")
     resize = source.replace("</body>", RESIZE_CHECKS + "</body>")
+    height_snap = source.replace("<script>\n(function", """<script>
+for(var index=0;index<3;index++){
+  fixtures[index].kind="scene";
+  fixtures[index].actions=[{id:"run",enabled:true}];
+}
+fixtures[3].kind="media";
+fixtures[3].actions=["on","off","play","pause","stop"].map(function(id){return {id:id,enabled:true};});
+localStorage.setItem("home-panel-settings-v1",JSON.stringify({tileSize:125,
+  sizes:{t0:{height:137},t1:{height:155},t2:{height:137},t3:{height:250}}}));
+</script><script>\n(function""", 1)
+    height_snap = height_snap.replace("</body>", HEIGHT_SNAP_CHECKS + "</body>")
     placement = source.replace("<script>\n(function", """<script>
 fixtures[9].group="Other room";
 fixtures.push({id:"t10",name:"Tile 10",group:"Home",kind:"switch",state:"off",actions:fixtures[0].actions});
@@ -760,6 +819,7 @@ setTimeout(function () {
 },150);
 </script></body>""")
     for name, content in (("dashboard", dashboard), ("layout and color", layout), ("tile resize", resize),
+                          ("tile height snap", height_snap),
                           ("free tile placement and button settings", placement),
                           ("responsive weather and insertion", responsive_insert),
                           ("saved tile size, placement and button order", saved), ("weather and icon sizing", weather),

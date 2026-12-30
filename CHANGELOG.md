@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.9
+
+- Snap the bottom edge of a tile to a neighboring tile when resizing.
+- Match a neighboring tile's height from the Resize menu.
+
 ## 1.1.8
 
 - Reflow tiles in their dashboard order when the number of columns changes, keeping leading wide tiles visible at the top.
