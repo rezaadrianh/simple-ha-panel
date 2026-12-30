@@ -71,6 +71,8 @@ setTimeout(function(){
   check(cards.length===10,"fixture tiles");
   check(cards[2].querySelectorAll(".tile-advanced button").length>0 &&
     cards[2].querySelector(".tile-advanced").hidden,"TV starts with extra controls folded");
+  var disclosure=cards[2].querySelector(".tile-disclosure");
+  check(disclosure.offsetWidth===30 && disclosure.offsetHeight===27,"compact disclosure control");
   check(cards[2].querySelector(".actions").querySelectorAll("button").length===4,"TV shows four primary actions");
   cards[2].querySelector(".tile-disclosure").click();
   window.__panelTest.layout();
@@ -435,6 +437,11 @@ setTimeout(async function () {
   function geometry(card){
     return [card.style.left,card.style.top,card.offsetWidth,card.offsetHeight].join("|");
   }
+  function dropNear(card,group,left,top){
+    var grip=card.querySelector(".drag-handle").getBoundingClientRect();
+    var rect=card.getBoundingClientRect(), surface=group.getBoundingClientRect();
+    drop(card,group,false,surface.left+left+grip.left-rect.left+10,surface.top+top+grip.top-rect.top+10);
+  }
   function bounds(){
     Array.prototype.forEach.call(document.querySelectorAll(".grid"),function(group){
       var cards=group.querySelectorAll(".tile"), surface=group.getBoundingClientRect();
@@ -462,6 +469,13 @@ setTimeout(async function () {
     drop(card,original,false,tall.left-2,tall.top+38,true);
     check(geometry(card)===home && neighbors.map(geometry).join(";")===baseline,"too-small gap does not move any tile");
     await settle();
+    var slotTile=neighbors[4], slotBefore=geometry(slotTile), slotTop=parseFloat(slotTile.style.top);
+    var adjacent=neighbors[9], adjacentBefore=geometry(adjacent);
+    check(parseFloat(adjacent.style.top)>slotTop && adjacent.style.left===slotTile.style.left,"fixture has room for exactly one tile");
+    dropNear(slotTile,original,card._layoutStep*3+8,original.clientHeight-90);
+    check(Math.abs(parseFloat(slotTile.style.left)-card._layoutStep*3)<.01,"free drop snaps to a column");
+    dropNear(slotTile,original,8,slotTop+9);
+    check(geometry(slotTile)===slotBefore && geometry(adjacent)===adjacentBefore,"imprecise drop fills the original slot");
     drop(card,original,false);
     check(parseFloat(card.style.left)>0 && parseFloat(card.style.top)>120,"draft free placement");
     check(neighbors.map(geometry).join(";")===baseline,"free move keeps neighboring slots");
@@ -580,12 +594,14 @@ def main():
     resize = source.replace("</body>", RESIZE_CHECKS + "</body>")
     placement = source.replace("<script>\n(function", """<script>
 fixtures[9].group="Other room";
+fixtures.push({id:"t10",name:"Tile 10",group:"Home",kind:"switch",state:"off",actions:fixtures[0].actions});
+fixtures.push({id:"t11",name:"Tile 11",group:"Home",kind:"switch",state:"off",actions:fixtures[0].actions});
 localStorage.setItem("home-panel-settings-v1",JSON.stringify({sizes:{t2:{width:1,height:430}}}));
 </script><script>\n(function""", 1)
     placement = placement.replace("</body>", PLACEMENT_AND_BUTTON_CHECKS + "</body>")
     saved = source.replace("<script>\n(function", """<script>
 localStorage.setItem("home-panel-settings-v1", JSON.stringify({sizes:{t2:{width:2,height:400}},tileSize:100,
-  positions:{t0:{group:"Home",x:0.5,y:410}},tiles:{t0:{actionOrder:["off","on"]}}}));
+  positions:{t0:{group:"Home",x:0.38,y:410}},tiles:{t0:{actionOrder:["off","on"]}}}));
 </script><script>\n(function""", 1)
     saved = saved.replace("</body>", """<script>
 setTimeout(function () {
@@ -593,7 +609,7 @@ setTimeout(function () {
   shell.style.maxWidth="none";shell.style.width="660px";window.__panelTest.layout();
   var out=document.createElement("pre");out.id="browser-test-result";
   out.textContent=tv && tv.offsetWidth>1.9*card.offsetWidth && tv.offsetHeight>=400 &&
-    parseFloat(card.style.top)===410 && parseFloat(card.style.left)>0 &&
+    parseFloat(card.style.top)===410 && Math.abs(parseFloat(card.style.left)-2*card._layoutStep)<.01 &&
     card.querySelector(".actions button").textContent==="Off" && window.testPosts.length===0 ?
       "PASS" : "FAIL: saved size, placement and button order startup";
   document.body.appendChild(out);

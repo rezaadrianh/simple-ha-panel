@@ -246,8 +246,8 @@ html.standby-active, html.standby-active body { background: #000; }
 }
 #layout-status { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); }
 .tile-advanced { margin-top:5px; }
-.tile-disclosure { display:block; margin:2px 0 0 auto; min-width:44px; min-height:44px;
-  background:#173a31; border:1px solid #82ad9e; border-radius:7px; color:#d5f9e8; }
+.tile-disclosure { display:block; margin:3px 0 0 auto; width:30px; height:27px; padding:0;
+  background:#173a31; border:1px solid #82ad9e; border-radius:6px; color:#d5f9e8; font-size:14px; }
 .action-icon { line-height:1; max-width:100%; }
 .weather-current { display:table; width:100%; table-layout:fixed; margin-top:6px; }
 .weather-glyph { display:table-cell; width:36%; vertical-align:middle; color:#ffdc7e; }
@@ -444,19 +444,43 @@ html.standby-active, html.standby-active body { background: #000; }
     if (position.x === null) return position.group;
     return typeof position.home === "string" ? position.home : tile.group;
   }
+  function overlaps(left, width, top, height, rect, gap) {
+    return left < rect.left + rect.width + gap && left + width + gap > rect.left &&
+      top < rect.top + rect.height + gap && top + height + gap > rect.top;
+  }
   function availableTop(left, width, top, height, occupied, gap) {
     var next;
     do {
       next = top;
       occupied.forEach(function (rect) {
-        if (left < rect.left + rect.width + gap && left + width + gap > rect.left &&
-            next < rect.top + rect.height + gap && next + height + gap > rect.top) {
+        if (overlaps(left,width,next,height,rect,gap)) {
           next = rect.top + rect.height + gap;
         }
       });
       if (next === top) return top;
       top = next;
     } while (true);
+  }
+  function snapDropTop(left, width, requested, height, occupied, gap, scale) {
+    var step = Math.round(8 * scale), limit = Math.round(16 * scale);
+    var gridTop = Math.round(requested / step) * step;
+    var best = null, distance = limit;
+    function consider(top) {
+      var delta = Math.abs(top - requested);
+      if (top < 0 || delta > distance || (best !== null && delta === distance)) return;
+      if (occupied.some(function (rect) { return overlaps(left,width,top,height,rect,gap - 1); })) return;
+      best = top; distance = delta;
+    }
+    consider(0);
+    occupied.forEach(function (rect) {
+      consider(rect.top);
+      consider(rect.top + rect.height + gap);
+      consider(rect.top - height - gap);
+    });
+    if (best === null) {
+      consider(gridTop); consider(gridTop - step); consider(gridTop + step);
+    }
+    return {top:best === null ? gridTop : best, fits:best !== null};
   }
   function spanSlot(heights, span) {
     var best = {col:0, top:Infinity}, col, i;
@@ -475,8 +499,9 @@ html.standby-active, html.standby-active body { background: #000; }
       if (!width) continue;
       var gap = Math.round(6 * scale), cols = Math.max(1, Math.min(8, Math.floor((width + gap) / (104 * scale + gap))));
       var cell = (width - (cols - 1) * gap) / cols;
-      var groupLayout = layouts[group._group] = {section:group, width:width, cols:cols, step:cell + gap, gap:gap,
+      var groupLayout = layouts[group._group] = {section:group, cols:cols, step:cell + gap, gap:gap,
         measured:[], slots:[]};
+      group._layoutColumns = cols; group._layoutStep = groupLayout.step;
       setClass(group, "stacked", true);
       for (i = 0; i < cards.length; i++) {
         var card = cards[i], size = tileSizeFor(card._tile.id), span = Math.min(size.width, cols);
@@ -489,7 +514,7 @@ html.standby-active, html.standby-active body { background: #000; }
         var controls = card.querySelectorAll("button, input, select, .cap-control label, .control-note"), b;
         for (b = 0; b < controls.length; b++) {
           var control = controls[b];
-          if ((" " + control.className + " ").indexOf(" layout-handle ") !== -1) continue;
+          if (control.className === "tile-disclosure" || (" " + control.className + " ").indexOf(" layout-handle ") !== -1) continue;
           control.style.fontSize = (11 * scale) + "px";
           if (control.tagName === "BUTTON" || control.tagName === "SELECT" ||
               (control.tagName === "INPUT" && control.type !== "range")) {
@@ -532,7 +557,7 @@ html.standby-active, html.standby-active body { background: #000; }
       });
       area.measured.forEach(function (item) {
         if (!item.position) return;
-        item.left = Math.round(item.position.x * Math.max(0,area.width - item.width));
+        item.left = Math.round(item.position.x * (area.cols - item.span)) * area.step;
         item.top = availableTop(item.left,item.width,Math.round(item.position.y * scale),item.height,occupied,area.gap - 1);
         occupied.push(item);
       });
@@ -1372,7 +1397,9 @@ html.standby-active, html.standby-active body { background: #000; }
     }
     if (group === undefined) return null;
     var source = cardNodes[drag.id], section = groupNodes[group].section;
-    var ids = layoutPeers(group), occupied = [];
+    if (!section._layoutColumns) return null;
+    var ids = layoutPeers(group), occupied = [], target = null;
+    var scale = settings.tileSize / 100, gap = Math.round(6 * scale), sameGroup = group === tileGroup(source._tile);
     for (i = 0; i < ids.length; i++) {
       if (ids[i] === drag.id) continue;
       var card = cardNodes[ids[i]];
@@ -1380,19 +1407,25 @@ html.standby-active, html.standby-active body { background: #000; }
       var bounds = {left:rect.left + cardLeft, top:rect.top + cardTop,
         right:rect.left + cardLeft + card.offsetWidth, bottom:rect.top + cardTop + card.offsetHeight};
       if (containsPoint(bounds,point)) {
-        return group === tileGroup(source._tile) ? {target:ids[i]} : null;
+        target = ids[i];
+        if (containsPoint({left:bounds.left + gap, top:bounds.top + gap,
+            right:bounds.right - gap, bottom:bounds.bottom - gap},point)) {
+          return sameGroup ? {target:target} : null;
+        }
       }
       occupied.push({left:cardLeft, top:cardTop, width:card.offsetWidth, height:card.offsetHeight});
     }
     var width = Math.min(section.clientWidth,source.offsetWidth), height = source.offsetHeight;
-    var scale = settings.tileSize / 100, maxLeft = section.clientWidth - width;
-    var left = Math.max(0,Math.min(maxLeft,Math.round(point.clientX - rect.left - drag.gripX)));
-    var top = Math.max(0,Math.round(point.clientY - rect.top - drag.gripY));
-    var gap = Math.round(6 * scale);
-    var adjusted = availableTop(left,width,top,height,occupied,gap - 1);
-    var blocked = adjusted - top > gap || adjusted / scale > 50000;
-    return {section:section, left:left, top:blocked ? top : adjusted, width:width, height:height, blocked:blocked,
-      position:{group:group, home:tileHomeGroup(source._tile), x:maxLeft ? left / maxLeft : 0, y:adjusted / scale}};
+    var span = Math.min(section._layoutColumns,tileSizeFor(drag.id).width);
+    var lastColumn = section._layoutColumns - span, step = section._layoutStep;
+    var column = Math.max(0,Math.min(lastColumn,Math.round((point.clientX - rect.left - drag.gripX) / step)));
+    var left = column * step;
+    var requested = Math.max(0,Math.round(point.clientY - rect.top - drag.gripY));
+    var slot = snapDropTop(left,width,requested,height,occupied,gap,scale);
+    var blocked = !slot.fits || slot.top / scale > 50000;
+    if (blocked && target && sameGroup) return {target:target};
+    return {section:section, left:left, top:slot.top, width:width, height:height, blocked:blocked,
+      position:{group:group, home:tileHomeGroup(source._tile), x:lastColumn ? column / lastColumn : 0, y:slot.top / scale}};
   }
   function clearDropPreview() {
     if (drag.preview && drag.preview.parentNode) drag.preview.parentNode.removeChild(drag.preview);

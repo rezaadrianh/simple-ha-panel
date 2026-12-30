@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.7
+
+- Snap dragged tiles to dashboard columns and nearby tile edges, including empty slots between tiles.
+- Reduce the size of the buttons that show and hide extra tile controls.
+
 ## 1.1.6
 
 - Edit Layout keeps dashboard tile sizes and spacing. Compact handles and a shared toolbar provide move and resize controls.
