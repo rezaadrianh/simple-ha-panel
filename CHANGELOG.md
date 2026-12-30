@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.8
+
+- Reflow tiles in their dashboard order when the number of columns changes, keeping leading wide tiles visible at the top.
+- Insert tiles into occupied rows in Edit Layout and make room for the displaced tiles.
+
 ## 1.1.7
 
 - Snap dragged tiles to dashboard columns and nearby tile edges, including empty slots between tiles.

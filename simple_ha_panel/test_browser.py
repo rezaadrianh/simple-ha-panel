@@ -420,7 +420,7 @@ setTimeout(async function () {
     if(touch){event.changedTouches=[{clientX:x,clientY:y,identifier:7}];event.touches=event.changedTouches;}
     target.dispatchEvent(event);
   }
-  function drop(card,group,touch,x,y,blocked){
+  function drop(card,group,touch,x,y){
     var handle=card.querySelector(".drag-handle"), grip=handle.getBoundingClientRect();
     var surface=group.getBoundingClientRect(), fromX=grip.left+10, fromY=grip.top+10;
     var toX=x===undefined ? surface.left+group.clientWidth*.30 : x;
@@ -428,11 +428,11 @@ setTimeout(async function () {
     point(handle,touch?"touchstart":"mousedown",fromX,fromY,touch);
     point(document,touch?"touchmove":"mousemove",toX,toY,touch);
     var preview=group.querySelector(".placement-preview");
-    check(!!preview && preview.classList.contains("blocked")===!!blocked,"drop preview shows whether the tile fits");
+    check(!!preview && !preview.classList.contains("inserting"),"empty slot shows a placement preview");
     var position=preview.style.left+"|"+preview.style.top;
     point(document,touch?"touchend":"mouseup",toX,toY,touch);api.layout();
     check(!document.querySelector(".placement-preview"),"drop clears preview");
-    if (!blocked) check(position===card.style.left+"|"+card.style.top,"drop lands at its preview");
+    check(position===card.style.left+"|"+card.style.top,"drop lands at its preview");
   }
   function geometry(card){
     return [card.style.left,card.style.top,card.offsetWidth,card.offsetHeight].join("|");
@@ -465,10 +465,6 @@ setTimeout(async function () {
     check(geometry(card)===home && neighbors.map(geometry).join(";")===baseline,"opening edit preserves all tile sizes and gaps");
     card.querySelector(".drag-handle").click();el("layout-resize").click();api.layout();
     check(geometry(card)===home && neighbors.map(geometry).join(";")===baseline,"size controls overlay the dashboard");
-    var tall=original.querySelector(".tile.media").getBoundingClientRect();
-    drop(card,original,false,tall.left-2,tall.top+38,true);
-    check(geometry(card)===home && neighbors.map(geometry).join(";")===baseline,"too-small gap does not move any tile");
-    await settle();
     var slotTile=neighbors[4], slotBefore=geometry(slotTile), slotTop=parseFloat(slotTile.style.top);
     var adjacent=neighbors[9], adjacentBefore=geometry(adjacent);
     check(parseFloat(adjacent.style.top)>slotTop && adjacent.style.left===slotTile.style.left,"fixture has room for exactly one tile");
@@ -529,6 +525,79 @@ setTimeout(async function () {
       tv.querySelector(".tile-advanced .actions button").textContent==="Previous","TV order within primary and extra buttons");
     check(tv.querySelector(".tile-advanced").hidden,"TV extra buttons stay collapsed");
     check(window.testPosts.length===0,"layout and button settings never post device actions");
+    out.textContent="PASS";
+  }catch(error){out.textContent="FAIL: "+error.message;}
+},150);
+</script>
+"""
+
+RESPONSIVE_INSERT_CHECKS = r"""
+<script>
+setTimeout(async function () {
+  var out=document.createElement("pre");out.id="browser-test-result";document.body.appendChild(out);
+  var shell=document.querySelector(".shell"), api=window.__panelTest, key="home-panel-settings-v1";
+  function check(ok,message){if(!ok)throw Error(message);}
+  function el(id){return document.getElementById(id);}
+  function width(px){shell.style.width=px+"px";api.layout();}
+  function top(tile){return parseFloat(tile.style.top);}
+  function open(){el("settings-open").click();el("layout-open").click();api.layout();}
+  function saved(){return JSON.parse(localStorage.getItem(key));}
+  function cards(group){return Array.prototype.slice.call(group.querySelectorAll(".tile"));}
+  function order(group){return cards(group).map(function(card){return card._tile.id;});}
+  function settle(){return new Promise(function(resolve){setTimeout(resolve,350);});}
+  function point(target,type,x,y,touch){
+    var e=touch ? new Event(type,{bubbles:true,cancelable:true}) :
+      new MouseEvent(type,{bubbles:true,cancelable:true,button:0,clientX:x,clientY:y});
+    if(touch){e.changedTouches=[{clientX:x,clientY:y,identifier:1}];e.touches=e.changedTouches;}
+    target.dispatchEvent(e);
+  }
+  function dragToTop(tile,touch){
+    var group=tile.parentNode, handle=tile.querySelector(".drag-handle");
+    var grip=handle.getBoundingClientRect(), surface=group.getBoundingClientRect();
+    var x=surface.right-18, y=surface.top+15;
+    point(handle,touch?"touchstart":"mousedown",grip.left+10,grip.top+10,touch);
+    point(document,touch?"touchmove":"mousemove",x,y,touch);
+    var preview=group.querySelector(".placement-preview.inserting");
+    check(preview && parseFloat(preview.style.top)===0,"drop previews insertion at the top");
+    point(document,touch?"touchend":"mouseup",x,y,touch);api.layout();
+    check(top(tile)===0 && order(group)[0]==="weather","wide tile inserted as first");
+    var below=cards(group).slice(1);
+    check(below.every(function(card){return top(card)>=tile.offsetHeight;}),"insertion makes room in both columns");
+  }
+  try {
+    shell.style.maxWidth="none";width(667);
+    var weather=document.querySelector(".tile.weather"), group=weather.parentNode;
+    var gaming=cards(group)[1], lab=cards(group)[2];
+    check(weather._layoutColumns===4 && top(weather)===0 && top(gaming)===0,"wide landscape with legacy manual tiles");
+    var landscape=weather.offsetWidth;
+    width(375);
+    check(weather._layoutColumns===2 && weather.offsetWidth===group.clientWidth && weather.offsetWidth<landscape,
+      "weather span shrinks from three columns to two");
+    check(top(weather)===0 && top(gaming)>=weather.offsetHeight && top(lab)>=weather.offsetHeight,
+      "portrait starts with weather and flows the next tiles below");
+    width(520);
+    check(weather._layoutColumns===3 && top(weather)===0 && top(gaming)>=weather.offsetHeight,
+      "legacy coordinates also reflow when weather spans a three-column screen");
+    width(280);
+    check(weather._layoutColumns===1 && top(weather)===0 && top(gaming)>=weather.offsetHeight,"single column also starts with weather");
+    width(667);
+    check(top(weather)===0 && top(gaming)===0 && weather.offsetWidth===landscape,"rotation restores landscape coordinates");
+    width(375);open();
+    weather.querySelector(".drag-handle").click();
+    el("layout-later").click();el("layout-later").click();el("layout-later").click();
+    el("layout-done").click();api.layout();
+    var previous=order(group), originalTop=top(weather);
+    check(previous.indexOf("weather")===3 && originalTop>0,"fixture starts insertion with weather below other tiles");
+    open();dragToTop(weather,false);
+    check(order(group).slice(1).join(",")===previous.filter(function(id){return id!=="weather";}).join(","),
+      "insertion preserves the order of other tiles");
+    await settle();el("layout-cancel").click();api.layout();
+    check(top(weather)===originalTop && order(group).join(",")===previous.join(","),"Cancel restores pre-insertion layout");
+    open();dragToTop(weather,true);await settle();el("layout-done").click();api.layout();
+    check(saved().order[0]==="weather" && saved().positions.weather.columns===2,"Done saves insertion order and column count");
+    width(667);check(top(weather)===0 && weather.offsetWidth===landscape,"inserted weather stays first in landscape");
+    width(375);check(top(weather)===0 && top(gaming)>=weather.offsetHeight,"inserted weather stays first in portrait");
+    check(window.testPosts.length===0,"inserting and rotating never post device actions");
     out.textContent="PASS";
   }catch(error){out.textContent="FAIL: "+error.message;}
 },150);
@@ -599,6 +668,16 @@ fixtures.push({id:"t11",name:"Tile 11",group:"Home",kind:"switch",state:"off",ac
 localStorage.setItem("home-panel-settings-v1",JSON.stringify({sizes:{t2:{width:1,height:430}}}));
 </script><script>\n(function""", 1)
     placement = placement.replace("</body>", PLACEMENT_AND_BUTTON_CHECKS + "</body>")
+    responsive_insert = source.replace("<script>\n(function", """<script>
+fixtures[4]={id:"weather",name:"Home",group:"Home",kind:"weather",state:"partlycloudy",actions:[],
+  weather:{temperature:28.6,unit:"°C",forecast:true}};
+localStorage.setItem("home-panel-settings-v1",JSON.stringify({
+  tileSize:125,order:["weather","t0","t1"],sizes:{weather:{width:3}},
+  positions:{t0:{group:"Home",x:1,y:0},t1:{group:"Home",x:1,y:96},
+    number:{group:"Home",x:1,y:0,columns:2}}
+}));
+</script><script>\n(function""", 1)
+    responsive_insert = responsive_insert.replace("</body>", RESPONSIVE_INSERT_CHECKS + "</body>")
     saved = source.replace("<script>\n(function", """<script>
 localStorage.setItem("home-panel-settings-v1", JSON.stringify({sizes:{t2:{width:2,height:400}},tileSize:100,
   positions:{t0:{group:"Home",x:0.38,y:410}},tiles:{t0:{actionOrder:["off","on"]}}}));
@@ -682,6 +761,7 @@ setTimeout(function () {
 </script></body>""")
     for name, content in (("dashboard", dashboard), ("layout and color", layout), ("tile resize", resize),
                           ("free tile placement and button settings", placement),
+                          ("responsive weather and insertion", responsive_insert),
                           ("saved tile size, placement and button order", saved), ("weather and icon sizing", weather),
                           ("protected outlet confirmation", power), ("wizard", wizard)):
       with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:

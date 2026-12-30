@@ -268,7 +268,9 @@ html.standby-active, html.standby-active body { background: #000; }
 .editing-layout .grid:last-child .layout-drop-space { display:block; }
 .placement-preview { position:absolute; pointer-events:none; box-sizing:border-box; z-index:2;
   border:2px dashed #b6f7d6; border-radius:10px; background:rgba(165,237,195,.16); }
-.placement-preview.blocked { border-color:#ffb7a0; background:rgba(218,82,55,.22); }
+.placement-preview.inserting { border-style:solid; background:rgba(165,237,195,.28); }
+.placement-preview.inserting:before { content:"Insert here"; display:inline-block; margin:4px; padding:3px 7px;
+  border-radius:5px; background:#153a30; color:#eafff2; font-size:12px; }
 @-webkit-keyframes tile-wiggle { from {-webkit-transform:rotate(-.6deg)} to {-webkit-transform:rotate(.6deg)} }
 @keyframes tile-wiggle { from {transform:rotate(-.6deg)} to {transform:rotate(.6deg)} }
 @media (prefers-reduced-motion:reduce) { .editing-layout .drag-handle { -webkit-animation:none; animation:none; } }
@@ -445,21 +447,14 @@ html.standby-active, html.standby-active body { background: #000; }
     return typeof position.home === "string" ? position.home : tile.group;
   }
   function overlaps(left, width, top, height, rect, gap) {
-    return left < rect.left + rect.width + gap && left + width + gap > rect.left &&
+    return left < rect.left + rect.width + gap - 1 && left + width + gap - 1 > rect.left &&
       top < rect.top + rect.height + gap && top + height + gap > rect.top;
   }
-  function availableTop(left, width, top, height, occupied, gap) {
-    var next;
-    do {
-      next = top;
-      occupied.forEach(function (rect) {
-        if (overlaps(left,width,next,height,rect,gap)) {
-          next = rect.top + rect.height + gap;
-        }
-      });
-      if (next === top) return top;
-      top = next;
-    } while (true);
+  function placementFitsColumns(placement, cols, allowLegacy) {
+    if (!placement || placement.x === null) return false;
+    if (typeof placement.columns === "number") return placement.columns === cols;
+    // Older settings did not record their column count.
+    return allowLegacy;
   }
   function snapDropTop(left, width, requested, height, occupied, gap, scale) {
     var step = Math.round(8 * scale), limit = Math.round(16 * scale);
@@ -468,7 +463,7 @@ html.standby-active, html.standby-active body { background: #000; }
     function consider(top) {
       var delta = Math.abs(top - requested);
       if (top < 0 || delta > distance || (best !== null && delta === distance)) return;
-      if (occupied.some(function (rect) { return overlaps(left,width,top,height,rect,gap - 1); })) return;
+      if (occupied.some(function (rect) { return overlaps(left,width,top,height,rect,gap); })) return;
       best = top; distance = delta;
     }
     consider(0);
@@ -491,6 +486,27 @@ html.standby-active, html.standby-active body { background: #000; }
     }
     return best;
   }
+  function columnTop(heights, column, span) {
+    var top = 0;
+    for (var i = column; i < column + span; i++) top = Math.max(top,heights[i]);
+    return top;
+  }
+  function reserveColumns(heights, column, span, bottom) {
+    for (var i = column; i < column + span; i++) heights[i] = bottom;
+  }
+  function clearFixedTiles(top, item, fixed, gap) {
+    var previous;
+    do {
+      previous = top;
+      fixed.forEach(function (other) {
+        if (item.col < other.col + other.span && item.col + item.span > other.col &&
+            top < other.actualTop + other.height + gap && top + item.height + gap > other.actualTop) {
+          top = other.actualTop + other.height + gap;
+        }
+      });
+    } while (top > previous);
+    return top;
+  }
   function layoutColumns() {
     var groups = grid.getElementsByClassName("grid"), scale = settings.tileSize / 100, g, i;
     var layouts = Object.create(null), items = Object.create(null);
@@ -501,6 +517,9 @@ html.standby-active, html.standby-active body { background: #000; }
       var cell = (width - (cols - 1) * gap) / cols;
       var groupLayout = layouts[group._group] = {section:group, cols:cols, step:cell + gap, gap:gap,
         measured:[], slots:[]};
+      var allowLegacy = cols > 2 && !Array.prototype.some.call(cards,function (card) {
+        return tileSizeFor(card._tile.id).width >= cols;
+      });
       group._layoutColumns = cols; group._layoutStep = groupLayout.step;
       setClass(group, "stacked", true);
       for (i = 0; i < cards.length; i++) {
@@ -535,46 +554,58 @@ html.standby-active, html.standby-active body { background: #000; }
         if (card.layoutWeather) card.layoutWeather(span >= 2 && card.clientWidth >= 190, scale);
         card._height = card.offsetHeight;
         var placement = tilePlacementFor(card._tile.id);
-        var item = {card:card, width:card.offsetWidth, height:card._height, span:span,
-          position:placement && placement.x !== null ? placement : null};
+        var item = {card:card, height:card._height, span:span, placement:placement, home:groupLayout,
+          position:placementFitsColumns(placement,cols,allowLegacy) ? placement : null};
         groupLayout.measured.push(item); items[card._tile.id] = item;
       }
     }
     // Reserve a tile's original flow slot while it is placed manually.
-    orderedTiles().forEach(function (tile) {
-      var item = items[tile.id], home = layouts[tileHomeGroup(tile)];
-      if (item && home) home.slots.push(item);
+    orderedTiles().forEach(function (tile,index) {
+      var item = items[tile.id];
+      if (!item) return;
+      item.order = index;
+      var home = item.position ? layouts[tileHomeGroup(tile)] : item.home;
+      if (home) home.slots.push(item);
     });
     Object.keys(layouts).forEach(function (group) {
-      var area = layouts[group], heights = [], occupied = [], deferred = [], max = 0, column;
+      var area = layouts[group], heights = [], max = 0, column;
+      function isTopLeft(item) {
+        return !item.position && item.placement && item.placement.x !== null && item.placement.x < .07 && item.placement.y <= 6;
+      }
+      area.slots = area.slots.filter(isTopLeft).concat(area.slots.filter(function (item) { return !isTopLeft(item); }));
       var hasSpans = area.slots.some(function (item) { return item.span > 1; });
       for (column = 0; column < area.cols; column++) heights[column] = 0;
       area.slots.forEach(function (item,index) {
         var span = Math.min(area.cols,item.span);
         var slot = hasSpans ? spanSlot(heights,span) : {col:index % area.cols, top:heights[index % area.cols]};
-        if (!item.position) { item.left = slot.col * area.step; item.top = slot.top; }
-        for (var col = slot.col; col < slot.col + span; col++) heights[col] = slot.top + item.height + area.gap;
+        if (!item.position) { item.col = slot.col; item.top = slot.top; }
+        reserveColumns(heights,slot.col,span,slot.top + item.height + area.gap);
       });
       area.measured.forEach(function (item) {
         if (!item.position) return;
-        item.left = Math.round(item.position.x * (area.cols - item.span)) * area.step;
-        item.top = availableTop(item.left,item.width,Math.round(item.position.y * scale),item.height,occupied,area.gap - 1);
-        occupied.push(item);
+        item.col = Math.round(item.position.x * (area.cols - item.span));
+        item.top = Math.round(item.position.y * scale);
       });
-      if (occupied.length) {
-        area.measured.forEach(function (item) {
-          if (item.position) return;
-          if (availableTop(item.left,item.width,item.top,item.height,occupied,area.gap - 1) === item.top) occupied.push(item);
-          else deferred.push(item);
-        });
-      }
-      deferred.forEach(function (item) {
-        item.top = availableTop(item.left,item.width,item.top,item.height,occupied,area.gap - 1);
-        occupied.push(item);
+      area.measured.sort(function (a,b) { return a.top - b.top || a.order - b.order; });
+      var fixed = area.measured.filter(function (item) { return !!item.position; });
+      var first = area.slots[0], lead = first && first.home === area && !first.position && area.cols > 1 &&
+        first.span === area.cols ? first : null;
+      if (lead) fixed.unshift(lead);
+      for (column = 0; column < area.cols; column++) heights[column] = 0;
+      fixed.forEach(function (item) {
+        item.actualTop = Math.max(item.top,columnTop(heights,item.col,item.span));
+        reserveColumns(heights,item.col,item.span,item.actualTop + item.height + area.gap);
       });
+      // Reserve the fixed tiles first. Automatic tiles keep their order in each column as they reflow.
+      for (column = 0; column < area.cols; column++) heights[column] = 0;
       area.measured.forEach(function (item) {
-        item.card.style.left = item.left + "px"; item.card.style.top = item.top + "px";
-        max = Math.max(max,item.top + item.height);
+        var top = item.actualTop;
+        if (!item.position && item !== lead) {
+          top = clearFixedTiles(Math.max(item.top,columnTop(heights,item.col,item.span)),item,fixed,area.gap);
+          reserveColumns(heights,item.col,item.span,top + item.height + area.gap);
+        }
+        item.card.style.left = item.col * area.step + "px"; item.card.style.top = top + "px";
+        max = Math.max(max,top + item.height);
       });
       area.section.style.height = max + "px";
     });
@@ -1387,6 +1418,17 @@ html.standby-active, html.standby-active body { background: #000; }
     return point.clientX >= rect.left && point.clientX <= rect.right &&
       point.clientY >= rect.top && point.clientY <= rect.bottom;
   }
+  function insertionSlot(left, width, requested, height, occupied, gap) {
+    var top = requested, previous;
+    do {
+      previous = top;
+      occupied.forEach(function (rect) {
+        if (overlaps(left,width,top,height,rect,gap)) top = Math.min(top,rect.top);
+      });
+    } while (top < previous);
+    var first = occupied.filter(function (rect) { return overlaps(left,width,top,height,rect,gap); })[0];
+    return {top:top, before:first ? first.id : null};
+  }
   function dropLocation(point) {
     var groups = Object.keys(groupNodes), group, rect, i;
     for (i = 0; i < groups.length; i++) {
@@ -1406,14 +1448,11 @@ html.standby-active, html.standby-active body { background: #000; }
       var cardLeft = parseFloat(card.style.left), cardTop = parseFloat(card.style.top);
       var bounds = {left:rect.left + cardLeft, top:rect.top + cardTop,
         right:rect.left + cardLeft + card.offsetWidth, bottom:rect.top + cardTop + card.offsetHeight};
-      if (containsPoint(bounds,point)) {
+      if (containsPoint({left:bounds.left + gap, top:bounds.top + gap,
+          right:bounds.right - gap, bottom:bounds.bottom - gap},point)) {
         target = ids[i];
-        if (containsPoint({left:bounds.left + gap, top:bounds.top + gap,
-            right:bounds.right - gap, bottom:bounds.bottom - gap},point)) {
-          return sameGroup ? {target:target} : null;
-        }
       }
-      occupied.push({left:cardLeft, top:cardTop, width:card.offsetWidth, height:card.offsetHeight});
+      occupied.push({id:ids[i], left:cardLeft, top:cardTop, width:card.offsetWidth, height:card.offsetHeight});
     }
     var width = Math.min(section.clientWidth,source.offsetWidth), height = source.offsetHeight;
     var span = Math.min(section._layoutColumns,tileSizeFor(drag.id).width);
@@ -1421,11 +1460,19 @@ html.standby-active, html.standby-active body { background: #000; }
     var column = Math.max(0,Math.min(lastColumn,Math.round((point.clientX - rect.left - drag.gripX) / step)));
     var left = column * step;
     var requested = Math.max(0,Math.round(point.clientY - rect.top - drag.gripY));
+    var atTop = column === 0 && requested <= Math.round(16 * scale);
+    if (target && sameGroup && span === 1) return {target:target};
     var slot = snapDropTop(left,width,requested,height,occupied,gap,scale);
-    var blocked = !slot.fits || slot.top / scale > 50000;
-    if (blocked && target && sameGroup) return {target:target};
-    return {section:section, left:left, top:slot.top, width:width, height:height, blocked:blocked,
-      position:{group:group, home:tileHomeGroup(source._tile), x:lastColumn ? column / lastColumn : 0, y:slot.top / scale}};
+    var before = null;
+    if (atTop && occupied.length && (!slot.fits || ids[0] !== drag.id)) {
+      slot.top = 0; before = occupied[0].id;
+    } else if (!slot.fits) {
+      slot = insertionSlot(left,width,slot.top,height,occupied,gap); before = slot.before;
+    }
+    if (slot.top / scale > 50000) return null;
+    return {section:section, left:left, top:slot.top, width:width, height:height, before:before,
+      position:{group:group, home:before ? group : tileHomeGroup(source._tile),
+        columns:section._layoutColumns, x:lastColumn ? column / lastColumn : 0, y:slot.top / scale}};
   }
   function clearDropPreview() {
     if (drag.preview && drag.preview.parentNode) drag.preview.parentNode.removeChild(drag.preview);
@@ -1444,7 +1491,7 @@ html.standby-active, html.standby-active body { background: #000; }
       drag.preview.setAttribute("aria-hidden", "true");
     }
     if (drag.preview.parentNode !== location.section) location.section.appendChild(drag.preview);
-    setClass(drag.preview,"blocked",location.blocked);
+    setClass(drag.preview,"inserting",!!location.before);
     drag.preview.style.left = location.left + "px"; drag.preview.style.top = location.top + "px";
     drag.preview.style.width = location.width + "px"; drag.preview.style.height = location.height + "px";
   }
@@ -1511,9 +1558,12 @@ html.standby-active, html.standby-active body { background: #000; }
     cancelDrag();
     if (!location) return;
     if (location.target) { moveTile(id, location.target); return; }
-    if (location.blocked) { layoutStatus.textContent = "Choose an empty area large enough for the tile."; return; }
+    if (location.before) {
+      editOrder = editOrder.filter(function (entry) { return entry !== id; });
+      editOrder.splice(editOrder.indexOf(location.before),0,id);
+    }
     editPositions[id] = location.position;
-    layoutStatus.textContent = cardNodes[id]._tile.name + " placed.";
+    layoutStatus.textContent = cardNodes[id]._tile.name + (location.before ? " inserted." : " placed.");
     paint(); scheduleLayout();
   }
   document.addEventListener("mousemove", updateDrag);
