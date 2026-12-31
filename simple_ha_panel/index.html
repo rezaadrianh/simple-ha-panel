@@ -38,6 +38,8 @@ header button { font-size: 12px; }
 .meta { justify-content: space-between; font-size: 11px; margin-top: 4px; }
 .connection-lines { min-width: 0; }
 #status { margin: 0; }
+.connection-links a, #state-retry { color:#d5f9e8; text-decoration:underline; }
+#state-retry { margin:3px 5px 0 0; padding:3px 6px; background:#173a31; border:1px solid #82ad9e; border-radius:5px; }
 .system-status { display: block; line-height: 14px; }
 #tv-open { min-height: 44px; padding: 2px 8px; margin-left: 4px; white-space: nowrap; text-align: left; }
 #tv-open span { display: block; font-size: 10px; opacity: .85; }
@@ -292,6 +294,8 @@ html.standby-active, html.standby-active body { background: #000; }
     <span class="system-status" id="pc-status" hidden></span>
     <span class="system-status" id="homelab-status" hidden></span>
     <span class="system-status" id="ha-status">Home Assistant · Checking</span>
+    <button type="button" id="state-retry" hidden>Retry connection</button>
+    <a id="panel-sign-in" href="login" hidden>Sign in to panel</a>
   </div></div>
   <div id="layout-tools" hidden aria-label="Edit Layout">
     <div class="layout-toolbar-row"><strong>Edit Layout</strong>
@@ -341,6 +345,7 @@ html.standby-active, html.standby-active body { background: #000; }
   <fieldset><legend>Sound</legend><label><input type="checkbox" id="click-sound"> Button clicks</label></fieldset>
   <fieldset><legend>Tiles and buttons</legend><div id="tile-options"></div></fieldset>
   <button type="button" id="settings-reset">Reset settings</button>
+  <button type="button" id="panel-sign-out" hidden>Sign out</button>
 </section>
 <section id="lamp-color-view" hidden role="dialog" aria-modal="true" aria-labelledby="lamp-color-title">
   <h2 id="lamp-color-title">Color</h2>
@@ -1127,29 +1132,38 @@ html.standby-active, html.standby-active body { background: #000; }
   }
 
   function request(method, url, body, done) {
-    var xhr = new XMLHttpRequest(), completed = false, watchdog;
-    function finish(error, result) {
-      if (!completed) { completed = true; clearTimeout(watchdog); done(error, result); }
+    var xhr, completed = false, watchdog;
+    function finish(error, result, response) {
+      if (!completed) { completed = true; clearTimeout(watchdog); done(error, result, response); }
     }
     function receive() {
       if (completed) return;
-      var result;
+      var result, response = {status:xhr.status, lan:false};
       try { result = JSON.parse(xhr.responseText); } catch (_) {}
-      if (xhr.status === 200 && result) finish(null, result);
-      else finish((result && result.error) || "Could not reach the panel.");
+      try { response.lan = xhr.getResponseHeader("X-Panel-Session") === "lan"; } catch (_) {}
+      if (xhr.status === 200 && result) finish(null, result, response);
+      else finish((result && result.error) || "Could not reach the panel.",result,response);
     }
-    xhr.open(method, url, true);
-    try { xhr.timeout = 15000; } catch (_) {}
-    xhr.onload = receive;
-    xhr.onreadystatechange = function () { if (xhr.readyState === 4) receive(); };
-    xhr.onerror = xhr.ontimeout = xhr.onabort = function () { finish("Connection lost. Check the state before retrying."); };
-    watchdog = setTimeout(function () { finish("Request timed out. Check the state before retrying."); xhr.abort(); }, 16000);
-    if (body) {
-      xhr.setRequestHeader("Content-Type", "application/json");
-      xhr.setRequestHeader("X-Panel-Request", "1");
+    function networkError() { finish("Connection lost. Check the state before retrying."); }
+    try {
+      xhr = new XMLHttpRequest();
+      xhr.open(method, url, true);
+      try { xhr.timeout = 15000; } catch (_) {}
+      xhr.onload = receive;
+      xhr.onreadystatechange = function () { if (xhr.readyState === 4) receive(); };
+      xhr.onerror = xhr.ontimeout = xhr.onabort = networkError;
+      watchdog = setTimeout(function () {
+        finish("Request timed out. Check the state before retrying.");
+        try { xhr.abort(); } catch (_) {}
+      }, 16000);
+      if (body) {
+        xhr.setRequestHeader("Content-Type", "application/json");
+        xhr.setRequestHeader("X-Panel-Request", "1");
+      }
+      xhr.send(body ? JSON.stringify(body) : null);
+    } catch (_) {
+      clearTimeout(watchdog); setTimeout(networkError,0);
     }
-    try { xhr.send(body ? JSON.stringify(body) : null); }
-    catch (_) { finish("Connection lost. Check the state before retrying."); }
     return xhr;
   }
   function stateLabel(tile) {
@@ -1177,7 +1191,7 @@ html.standby-active, html.standby-active body { background: #000; }
     button.title = fallback;
   }
   function usable(inPicker) {
-    return !sending && !readOnly && !resync && connectionReady && !asleep &&
+    return !sending && !readOnly && !resync && connectionReady && Date.now() - verifiedAt < 18000 && !asleep &&
       !editOrder && (!colorDraft || inPicker);
   }
   function bindSync(card, fn) { card._sync.push(fn); }
@@ -1947,7 +1961,21 @@ html.standby-active, html.standby-active body { background: #000; }
     if (editOrder) syncLayoutTools();
     syncColorPicker();
   }
-  var stateGeneration = 0, connectionReady = false;
+  var connectionReady = false, verifiedAt = 0, failedReads = 0, nextPoll = 0, pageSuspended = false;
+  var stateRetry = document.getElementById("state-retry"), signIn = document.getElementById("panel-sign-in");
+  var signOut = document.getElementById("panel-sign-out"), haStatus = document.getElementById("ha-status");
+  function pageVisible() {
+    return !pageSuspended && !(typeof document.hidden === "boolean" ? document.hidden : document.webkitHidden);
+  }
+  function markUnverified(message, label, needsSignIn) {
+    connectionReady = false; resync = true; status.textContent = message; haStatus.textContent = label;
+    stateRetry.hidden = false; signIn.hidden = !needsSignIn;
+    paint();
+  }
+  function retryLater(auth) {
+    failedReads = Math.min(4,failedReads + 1);
+    nextPoll = Date.now() + (auth ? 60000 : Math.min(30000,4000 * Math.pow(2,failedReads - 1)));
+  }
   function applySnapshot(data) {
     if (!data || !Array.isArray(data.tiles) || typeof data.connected !== "boolean") return false;
     demo = !!data.demo; readOnly = !!data.read_only; connectionReady = data.connected || demo;
@@ -1958,38 +1986,67 @@ html.standby-active, html.standby-active body { background: #000; }
     status.textContent = demo ? "Demo" : (connectionReady ?
       (readOnly ? "Live - Read only. Device commands are disabled in this preview." : "Live") :
       "Offline - last state unverified");
-    document.getElementById("ha-status").textContent = "Home Assistant - " + (demo ? "Demo" : connectionReady ? "Online" : "Offline");
+    haStatus.textContent = "Home Assistant - " + (demo ? "Demo" : connectionReady ? "Online" : "Offline");
+    if (connectionReady) { verifiedAt = Date.now(); failedReads = 0; nextPoll = 0; }
+    else retryLater(false);
+    stateRetry.hidden = connectionReady; signIn.hidden = true;
     paint(); return true;
   }
   function refresh(done, force) {
-    if (asleep || document.hidden || stateRequest || (sending && !force)) return;
-    var generation = ++stateGeneration, current;
-    current = request("GET", "api/state", null, function (error, data) {
-      if (generation !== stateGeneration || stateRequest !== current) return;
+    if (asleep || !pageVisible() || stateRequest || (sending && !force)) return;
+    var poll = {started:Date.now(), done:done};
+    stateRequest = poll;
+    poll.xhr = request("GET", "api/state", null, function (error, data, response) {
+      if (stateRequest !== poll) return;
       stateRequest = null;
-      if (asleep || (sending && !force)) return;
+      if (asleep || !pageVisible() || (sending && !force)) return;
+      if (response && response.lan) signOut.hidden = false;
       if (error || !applySnapshot(data)) {
-        connectionReady = false; resync = true;
-        status.textContent = "Connection lost - last state unverified";
-        document.getElementById("ha-status").textContent = "Home Assistant - Unverified"; paint();
-        if (done) done(error || "State not yet confirmed.");
-      } else if (done) {
-        done(null, data);
+        var lanExpired = data && data.code === "panel_sign_in_required";
+        var authentication = response && (response.status === 401 || response.status === 403);
+        retryLater(authentication);
+        markUnverified(lanExpired ? "Panel sign-in expired or was revoked." :
+          authentication ? "Session unavailable. Open the panel from Home Assistant or retry." :
+          "Connection lost - last state unverified", "Home Assistant - Unverified",lanExpired);
       }
+      if (done) done(connectionReady ? null : (error || "State not yet confirmed."),data);
     });
-    stateRequest = current;
   }
   function cancelRefresh() {
-    ++stateGeneration; var previous = stateRequest; stateRequest = null;
-    if (previous) previous.abort();
+    var previous = stateRequest; stateRequest = null;
+    if (previous && previous.xhr) try { previous.xhr.abort(); } catch (_) {}
+  }
+  function pollState() {
+    if (asleep || !pageVisible()) return;
+    if (connectionReady && Date.now() - verifiedAt >= 18000) {
+      markUnverified("Checking for fresh states...","Home Assistant - Unverified",false);
+    }
+    if (stateRequest && Date.now() - stateRequest.started >= 18000) {
+      var done = stateRequest.done;
+      cancelRefresh(); retryLater(false);
+      markUnverified("Connection timed out - last state unverified","Home Assistant - Unverified",false);
+      if (done) done("State not yet confirmed.");
+    }
+    if (Date.now() >= nextPoll) refresh();
   }
   function refreshAfterWake() {
-    cancelRefresh(); resync = true; connectionReady = false;
-    status.textContent = "Reconnecting..."; document.getElementById("ha-status").textContent = "Home Assistant - Checking";
-    paint(); refresh();
+    if (asleep || !pageVisible()) return;
+    cancelRefresh(); failedReads = 0; nextPoll = 0;
+    markUnverified("Reconnecting...","Home Assistant - Checking",false);
+    if (cancelVerification) cancelVerification();
+    refresh();
   }
+  stateRetry.addEventListener("click",refreshAfterWake);
+  signOut.addEventListener("click",function () {
+    signOut.disabled = true;
+    request("POST","auth/logout",{},function (error) {
+      signOut.disabled = false;
+      if (!error) { window.location.replace("login"); return; }
+      notice.textContent = error;
+    });
+  });
   function send(tile, action, source, brightness, value, onFinish) {
-    if (!usable() || Date.now() - lastWake < 500 || Date.now() - lastDrag < 300 || document.hidden) return false;
+    if (!usable() || Date.now() - lastWake < 500 || Date.now() - lastDrag < 300 || !pageVisible()) return false;
     var power = powerKind(tile), id, ended = false, verifyTimer;
     var control = (tile.controls || []).filter(function (item) { return item.id === action; })[0];
     function isConfirmed(updated) {
@@ -2012,10 +2069,10 @@ html.standby-active, html.standby-active body { background: #000; }
       notice.textContent = error || (confirmed ? "State confirmed" : "Action accepted");
       noticeTimer = setTimeout(function () { notice.textContent = ""; }, error ? 6500 : 1800);
       paint();
-      if (!asleep && !document.hidden && !confirmed) refresh();
+      if (!asleep && pageVisible() && !confirmed && Date.now() >= nextPoll) refresh();
     }
     function submit(confirmation) {
-      if (asleep || document.hidden || resync) { finish("Panel paused. No command was sent."); return; }
+      if (asleep || !pageVisible() || resync) { finish("Panel paused. No command was sent."); return; }
       request("POST", "api/action", {id:tile.id, action:action, state:tile.state,
         request_id:id, revision:tile.revision, confirmation:confirmation, source:source, brightness:brightness,
         value:value}, function (error) {
@@ -2026,7 +2083,7 @@ html.standby-active, html.standby-active body { background: #000; }
         cancelVerification = function () { finish("State not yet confirmed. Check the device status."); };
         function verify() {
           if (ended) return;
-          if (asleep || document.hidden) { finish("State not yet confirmed."); return; }
+          if (asleep || !pageVisible()) { finish("State not yet confirmed."); return; }
           attempts += 1;
           notice.textContent = "Waiting for state…";
           refresh(function (readError) {
@@ -2199,8 +2256,8 @@ html.standby-active, html.standby-active body { background: #000; }
   ["touchstart", "touchmove", "mousedown", "keydown", "scroll"].forEach(function (event) {
     document.addEventListener(event, armTimer, true);
   });
-  document.addEventListener("visibilitychange", function () {
-    if (document.hidden) {
+  function visibilityChanged() {
+    if (!pageVisible()) {
       cancelDrag(); cancelRefresh(); stopCamera();
       resync = true; connectionReady = false;
       closeColorPicker(false);
@@ -2209,15 +2266,25 @@ html.standby-active, html.standby-active body { background: #000; }
     }
     else if (asleep) updateClock();
     else { updateGreeting(); refreshAfterWake(); loadCamera(); }
-  });
+  }
+  document.addEventListener(typeof document.hidden === "boolean" ? "visibilitychange" : "webkitvisibilitychange", visibilityChanged);
   window.addEventListener("pagehide", function () {
+    pageSuspended = true;
     cancelDrag(); cancelRefresh(); stopCamera(); closeColorPicker(false);
     if (cancelVerification) cancelVerification();
   });
-  window.addEventListener("pageshow", function (event) { if (event.persisted && !asleep) refreshAfterWake(); });
+  window.addEventListener("pageshow", function (event) {
+    pageSuspended = false;
+    if (event.persisted) { refreshAfterWake(); loadCamera(); }
+  });
+  window.addEventListener("online",function () { if (!sending) refreshAfterWake(); });
+  window.addEventListener("focus",function () {
+    if (!sending && (!stateRequest || Date.now() - stateRequest.started >= 18000) &&
+        (!connectionReady || Date.now() - verifiedAt >= 10000)) refreshAfterWake();
+  });
   applyColors(); applyTileSize(); updateGreeting();
   setInterval(updateGreeting, 15000);
-  setInterval(refresh, 5000); armTimer(); refresh();
+  setInterval(pollState, 5000); armTimer(); refresh();
 }());
 </script>
 </body>

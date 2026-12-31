@@ -9,6 +9,7 @@ import secrets
 import threading
 import time
 from collections import defaultdict, deque
+from email.utils import formatdate
 from pathlib import Path
 from urllib.error import URLError
 from urllib.request import Request, build_opener, ProxyHandler
@@ -17,6 +18,11 @@ from capabilities import capabilities, clean_tile, private_helper
 from ha_discovery import DashboardReader, DiscoveryError, inspect_view, tile_for
 from portable import connection_error, write_private
 from server import HomeAssistant, NoRedirect, Panel
+
+
+PANEL_SESSION_AGE = 90 * 86400
+PANEL_SESSION_RENEW_AFTER = 7 * 86400
+MAX_PANEL_SESSIONS = 256
 
 
 def password_record(password):
@@ -67,7 +73,7 @@ class WizardApp:
         self.reader = reader
         self.standalone = standalone
         self.lock = threading.RLock()
-        self.sessions = {}
+        self.setup_sessions = {}
         self.pair = None
         self.lan_listener_ready = False
         self.lan_restart_required = False
@@ -100,28 +106,102 @@ class WizardApp:
             self.attempts[key].append(now)
             return True
 
-    def session(self, env):
+    @staticmethod
+    def session_token(env):
         cookies = dict(part.strip().split("=", 1) for part in
                        env.get("HTTP_COOKIE", "").split(";") if "=" in part)
         token = cookies.get("shap_session", "")
-        with self.lock:
-            item = self.sessions.get(token)
-            if item and item[1] > time.monotonic():
-                return item[0]
-            self.sessions.pop(token, None)
-        return ""
+        return token if re.fullmatch(r"[A-Za-z0-9_-]{43}", token) else ""
 
-    def new_session(self, scope, env):
+    def read_account(self):
+        try:
+            record = json.loads(self.account.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        return record
+
+    @staticmethod
+    def token_digest(token):
+        return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+    @staticmethod
+    def session_cookie(token, env, expires=None):
+        local_http = os.environ.get("PANEL_LOCAL_HTTP") == "1" and env.get("HTTP_X_FORWARDED_PROTO") != "https"
+        value = "shap_session=" + token + "; Path=/; HttpOnly; SameSite=Strict"
+        if not local_http:
+            value += "; Secure"
+        if expires is not None:
+            value += "; Max-Age=" + str(max(0, int(expires - time.time())))
+            value += "; Expires=" + formatdate(expires, usegmt=True)
+        return ("Set-Cookie", value)
+
+    def session(self, env, renew=False):
+        token = self.session_token(env)
+        if not token:
+            return "", None
         with self.lock:
-            now = time.monotonic()
-            self.sessions = {k: v for k, v in self.sessions.items() if v[1] > now}
-            if len(self.sessions) >= 256:
+            if self.setup_sessions.get(token, 0) > time.monotonic():
+                return "setup", None
+            self.setup_sessions.pop(token, None)
+            record = self.read_account()
+            sessions = record.get("sessions", {})
+            digest = self.token_digest(token)
+            now = time.time()
+            expires = sessions.get(digest, 0)
+            if expires <= now:
+                return "", None
+            if renew and expires - now <= PANEL_SESSION_AGE - PANEL_SESSION_RENEW_AFTER:
+                expires = int(now) + PANEL_SESSION_AGE
+                sessions[digest] = expires
+                try:
+                    write_private(self.account, record)
+                except OSError:
+                    return "panel", None
+                return "panel", self.session_cookie(token, env, expires)
+        return "panel", None
+
+    def new_setup_session(self, env):
+        now = time.monotonic()
+        with self.lock:
+            self.setup_sessions = {k: v for k, v in self.setup_sessions.items() if v > now}
+            if len(self.setup_sessions) >= MAX_PANEL_SESSIONS:
                 raise ValueError("Too many sessions.")
             token = secrets.token_urlsafe(32)
-            self.sessions[token] = (scope, now + (1200 if scope == "setup" else 43200))
-        local_http = os.environ.get("PANEL_LOCAL_HTTP") == "1" and env.get("HTTP_X_FORWARDED_PROTO") != "https"
-        secure = "" if local_http else "; Secure"
-        return ("Set-Cookie", "shap_session=" + token + "; Path=/; HttpOnly; SameSite=Strict" + secure)
+            self.setup_sessions[token] = now + 1200
+        return self.session_cookie(token, env)
+
+    def login(self, data, env):
+        with self.lock:
+            record = self.read_account()
+            user, password = data.get("username", ""), data.get("password", "")
+            if (not isinstance(user, str) or not isinstance(password, str) or len(password) > 256
+                    or not hmac.compare_digest(user.encode(), str(record.get("username", "")).encode())
+                    or not password_matches(password, record.get("password", {}))):
+                return None
+            now = int(time.time())
+            sessions = {key: end for key, end in record.get("sessions", {}).items() if end > now}
+            old_token = self.session_token(env)
+            if old_token:
+                sessions.pop(self.token_digest(old_token), None)
+            if len(sessions) >= MAX_PANEL_SESSIONS:
+                raise ValueError("Too many sessions.")
+            token = secrets.token_urlsafe(32)
+            expires = now + PANEL_SESSION_AGE
+            sessions[self.token_digest(token)] = expires
+            record["sessions"] = sessions
+            write_private(self.account, record)
+            return self.session_cookie(token, env, expires)
+
+    def revoke_session(self, env):
+        token = self.session_token(env)
+        if token:
+            with self.lock:
+                self.setup_sessions.pop(token, None)
+                record = self.read_account()
+                sessions = record.get("sessions", {})
+                if sessions.pop(self.token_digest(token), None) is not None:
+                    write_private(self.account, record)
+        return self.session_cookie("", env, 0)
 
     def credentials(self, env, user):
         value = base64.b64encode((user + ":" + self.panel.keys[user]).encode()).decode()
@@ -143,7 +223,11 @@ class WizardApp:
         path, method = env.get("PATH_INFO", "/"), env.get("REQUEST_METHOD", "GET")
         if ingress and not self.ingress_ok(env):
             return reply("403 Forbidden", {"error": "Ingress access required."})
-        scope = self.session(env) if not ingress else ""
+        try:
+            scope, renewed = ("", None) if ingress else self.session(
+                env, renew=method == "GET" and path in ("/", "/api/state"))
+        except (OSError, ValueError, AttributeError, TypeError):
+            return reply("503 Service Unavailable", {"error": "Panel sign-in is temporarily unavailable."})
         legacy_admin = self.standalone and not ingress and self.panel.authorized(env, "admin")
         admin = ingress or scope == "setup" or legacy_admin
         if path == "/wizard":
@@ -157,6 +241,8 @@ class WizardApp:
             page = Path(__file__).with_name("wizard.html").read_bytes()
             return reply("200 OK", page, kind="text/html; charset=utf-8")
         if path in ("/login", "/pair") and method == "GET":
+            if path == "/login" and scope == "panel" and self.panel.config.exists():
+                return reply("302 Found", {}, headers=[("Location", "./")])
             page = Path(__file__).with_name("login.html").read_text(encoding="utf-8")
             page = page.replace("{{MODE}}", "pair" if path == "/pair" else "login")
             return reply("200 OK", page.encode(), kind="text/html; charset=utf-8")
@@ -171,12 +257,7 @@ class WizardApp:
                 if not isinstance(data, dict):
                     raise ValueError("Invalid request.")
                 if path == "/auth/logout":
-                    cookie = env.get("HTTP_COOKIE", "")
-                    with self.lock:
-                        for part in cookie.split(";"):
-                            if part.strip().startswith("shap_session="):
-                                self.sessions.pop(part.strip().split("=", 1)[1], None)
-                    return reply("200 OK", {}, headers=[("Set-Cookie", "shap_session=; Path=/; Max-Age=0; HttpOnly")])
+                    return reply("200 OK", {}, headers=[self.revoke_session(env)])
                 if path in ("/auth/login", "/auth/pair"):
                     key = env.get("REMOTE_ADDR", "unknown")
                     if not self.rate_ok(key):
@@ -187,15 +268,12 @@ class WizardApp:
                                     str(data.get("code", "")), self.pair[0]):
                                 return reply("401 Unauthorized", {"error": "Pairing code is invalid or expired."})
                             self.pair = None
-                        cookie = self.new_session("setup", env)
+                        cookie = self.new_setup_session(env)
                         return reply("200 OK", {"next": "wizard/"}, headers=[cookie])
-                    record = json.loads(self.account.read_text(encoding="utf-8")) if self.account.exists() else {}
-                    user, password = data.get("username", ""), data.get("password", "")
-                    if (not isinstance(user, str) or not isinstance(password, str) or len(password) > 256
-                            or not hmac.compare_digest(user.encode(), str(record.get("username", "")).encode())
-                            or not password_matches(password, record.get("password", {}))):
+                    cookie = self.login(data, env)
+                    if cookie is None:
                         return reply("401 Unauthorized", {"error": "Incorrect panel username or password."})
-                    return reply("200 OK", {"next": "./"}, headers=[self.new_session("panel", env)])
+                    return reply("200 OK", {"next": "./"}, headers=[cookie])
                 if not admin:
                     return reply("403 Forbidden", {"error": "Administrator setup access required."})
                 return self.api(path.rsplit("/", 1)[-1], data, env, ingress, reply, start)
@@ -216,14 +294,23 @@ class WizardApp:
             elif self.account.exists():
                 if path == "/":
                     return reply("302 Found", {}, headers=[("Location", "login")])
-                return reply("401 Unauthorized", {"error": "Sign in to the panel."})
+                return reply("401 Unauthorized", {"error": "Sign in to the panel.", "code": "panel_sign_in_required"})
             # Existing installations without a new account keep their Basic credentials.
         else:
             if path.startswith("/setup") or path.startswith("/demo"):
                 env = self.credentials(env, "admin")
                 env["HTTP_X_PANEL_ADMIN"] = self.panel.keys["admin"]
                 env["panel.trusted_setup"] = True
-        return self.panel.handle(env, start, ingress)
+        if scope != "panel":
+            return self.panel.handle(env, start, ingress)
+
+        def start_panel(status, headers, *args):
+            extra = [("X-Panel-Session", "lan")]
+            if renewed:
+                extra.append(renewed)
+            return start(status, headers + extra, *args)
+
+        return self.panel.handle(env, start_panel, ingress)
 
     def api(self, action, data, env, ingress, reply, start):
         if action == "status":
@@ -245,7 +332,6 @@ class WizardApp:
                 raise ValueError("Use a 3–32 character username and a password of at least 12 characters.")
             with self.lock:
                 write_private(self.account, {"username": user, "password": password_record(password)})
-                self.sessions = {k: v for k, v in self.sessions.items() if v[0] != "panel"}
             return reply("200 OK", {"saved": True})
         if action == "pair-code":
             if not ingress:
@@ -260,14 +346,7 @@ class WizardApp:
         if action == "finish":
             if not self.panel.config.exists():
                 raise ValueError("Save the dashboard first.")
-            if not ingress:
-                cookie = env.get("HTTP_COOKIE", "")
-                with self.lock:
-                    for part in cookie.split(";"):
-                        if part.strip().startswith("shap_session="):
-                            self.sessions.pop(part.strip().split("=", 1)[1], None)
-            return reply("200 OK", {"finished": True}, headers=[] if ingress else [
-                ("Set-Cookie", "shap_session=; Path=/; Max-Age=0; HttpOnly")])
+            return reply("200 OK", {"finished": True}, headers=[] if ingress else [self.revoke_session(env)])
         if action == "port":
             if not ingress or not os.environ.get("SUPERVISOR_TOKEN"):
                 return reply("403 Forbidden", {"error": "Open setup in Home Assistant."})

@@ -29,12 +29,22 @@ fixtures[9]={id:"text",name:"Text",group:"Home",kind:"entity",state:"hello",acti
  controls:[{id:"cap_text",label:"Text",type:"text",min:0,max:100,value:"hello"}]};
 fixtures[2].actions.push({id:"source",enabled:true,sources:["HDMI","TV"]});
 window.holdState=false;window.held=[];window.failState=false;window.readOnlyState=false;
+window.stateReads=0;window.stateStatus=200;
 window.XMLHttpRequest=function(){
-  var self=this; this.open=function(method,url){self.method=method;self.url=url;};
+  var self=this; this.open=function(method,url){
+    self.method=method;self.url=url;
+    if(url==="api/state" && window.failOpen)throw Error("synchronous open failure");
+  };
+  this.getResponseHeader=function(name){return name==="X-Panel-Session" && window.mockLanSession ? "lan" : null;};
   this.setRequestHeader=function(){}; this.abort=function(){};
   this.send=function(body){
     var response;
-    if(self.url==="api/state") response={tiles:fixtures,connected:true,read_only:window.readOnlyState};
+    if(self.url==="api/state"){
+      window.stateReads++;
+      if(window.failSend)throw Error("synchronous send failure");
+      response=window.stateStatus===401 ? {error:"Sign in to the panel.",code:window.signInCode} :
+        {tiles:fixtures,connected:!window.backendOffline,read_only:window.readOnlyState};
+    }
     else if(self.url==="api/forecast/weather"){window.forecastReads++;response={forecast:[
       {date:"2026-12-29",condition:"partlycloudy",high:30,low:25},{date:"2026-12-30",condition:"rainy",high:29,low:24}]};}
     else if(self.url==="api/request-id") response={id:"1234567890123456"};
@@ -49,7 +59,8 @@ window.XMLHttpRequest=function(){
     }
     else throw Error("Unexpected mock request "+self.url);
     var raw=JSON.stringify(response);
-    function deliver(){self.status=200;self.responseText=raw;if(self.onload)self.onload();}
+    var code=self.url==="api/state" ? window.stateStatus : 200;
+    function deliver(){self.status=code;self.responseText=raw;if(self.onload)self.onload();}
     if(self.url==="api/state" && window.failState){setTimeout(function(){if(self.onerror)self.onerror();},0);return;}
     if(self.url==="api/state" && window.holdState){window.held.push(deliver);return;}
     setTimeout(deliver,0);
@@ -164,6 +175,60 @@ setTimeout(function(){
    }catch(e){output.textContent="FAIL: "+e.message;}
   });
  } catch(e){output.textContent="FAIL: "+e.message;}
+},150);
+</script>
+"""
+
+RECOVERY_CHECKS = r"""
+<script>
+setTimeout(async function(){
+  var result=document.createElement("pre");result.id="browser-test-result";document.body.appendChild(result);
+  var api=window.__panelTest, realNow=Date.now, elapsed=0;
+  function check(ok,message){if(!ok)throw Error(message);}
+  function el(id){return document.getElementById(id);}
+  function wait(){return new Promise(function(resolve){setTimeout(resolve,40);});}
+  function action(){return document.querySelector(".tile .actions button");}
+  function advance(ms){elapsed+=ms;api.poll();}
+  Date.now=function(){return realNow()+elapsed;};
+  try {
+    check(!action().disabled,"panel starts live");
+    window.failOpen=true;api.refresh();await wait();
+    check(action().disabled && !el("state-retry").hidden,"opening XHR can fail without locking future polling");
+    window.failOpen=false;window.failSend=true;advance(5000);await wait();
+    check(action().disabled,"synchronous send failure keeps state unverified");
+    window.failSend=false;advance(9000);await wait();
+    check(!action().disabled && el("state-retry").hidden,"bounded automatic retries recover without reload");
+    fixtures[0].state="on";window.holdState=true;api.refresh();
+    var outstanding=window.stateReads;
+    api.poll();check(window.stateReads===outstanding,"only one status request in flight");
+    advance(20000);
+    check(action().disabled,"resumed timer expires a hung status request");
+    fixtures[0].state="off";window.holdState=false;window.dispatchEvent(new Event("online"));await wait();
+    check(!action().disabled,"online event recovers after a frozen request");
+    window.held[0]();
+    check(!action().disabled,"late response from old request is ignored");
+    window.backendOffline=true;api.refresh();await wait();
+    check(action().disabled && el("panel-sign-in").hidden,"HA outage keeps browser session");
+    window.backendOffline=false;advance(5000);await wait();
+    check(!action().disabled,"HA returning to service restores controls");
+    window.mockLanSession=true;api.refresh();await wait();
+    check(!el("panel-sign-out").hidden,"direct LAN session offers local sign out");
+    window.stateStatus=401;window.signInCode="panel_sign_in_required";api.refresh();await wait();
+    check(!el("panel-sign-in").hidden && action().disabled,"revoked LAN session exposes sign-in link");
+    window.stateStatus=200;el("state-retry").click();await wait();
+    check(el("panel-sign-in").hidden && !action().disabled,"retry picks up an authenticated browser again");
+    window.dispatchEvent(new Event("pagehide"));
+    var count=window.stateReads;api.poll();check(window.stateReads===count,"hidden page does not poll");
+    var event=new Event("pageshow");Object.defineProperty(event,"persisted",{value:true});
+    window.dispatchEvent(event);await wait();
+    api.sleep();count=window.stateReads;api.poll();
+    check(window.stateReads===count,"standby pauses polling");
+    el("standby-screen").click();await wait();
+    check(!action().disabled && window.stateReads===count+1,"standby wake resyncs in place");
+    check(window.testPosts.length===0,"connection recovery never posts a device command");
+    result.textContent="PASS";
+  }catch(error){result.textContent="FAIL: "+error.message;}
+  Date.now=realNow;
 },150);
 </script>
 """
@@ -699,9 +764,10 @@ def main():
     source = (ROOT / "index.html").read_text(encoding="utf-8")
     source = source.replace("<script>\n(function", MOCK + "<script>\n(function", 1)
     source = source.replace("  applyColors(); applyTileSize(); updateGreeting();",
-        "  window.__panelTest={layout:layout,greeting:greetingForHour,time:timeLabel,refresh:refresh,wake:refreshAfterWake,sleep:sleep};\n"
+        "  window.__panelTest={layout:layout,greeting:greetingForHour,time:timeLabel,refresh:refresh,poll:pollState,wake:refreshAfterWake,sleep:sleep};\n"
         "  applyColors(); applyTileSize(); updateGreeting();", 1)
     dashboard = source.replace("</body>", CHECKS + "</body>")
+    recovery = source.replace("</body>", RECOVERY_CHECKS + "</body>")
     light_fixture = r"<script>fixtures[0].kind='light';fixtures[0].state='on';fixtures[0].brightness=10;fixtures[0].brightnessConfigured=true;fixtures[0].controls=[{id:'cap_rgb',label:'Color',type:'color',value:'#0a141e',enabled:true}];</script>"
     layout = source.replace("<script>\n(function", light_fixture + "<script>\n(function", 1)
     layout = layout.replace("</body>", LAYOUT_COLOR_CHECKS + "</body>")
@@ -818,7 +884,8 @@ setTimeout(function () {
   },120);
 },150);
 </script></body>""")
-    for name, content in (("dashboard", dashboard), ("layout and color", layout), ("tile resize", resize),
+    for name, content in (("dashboard", dashboard), ("reconnect and session recovery", recovery),
+                          ("layout and color", layout), ("tile resize", resize),
                           ("tile height snap", height_snap),
                           ("free tile placement and button settings", placement),
                           ("responsive weather and insertion", responsive_insert),

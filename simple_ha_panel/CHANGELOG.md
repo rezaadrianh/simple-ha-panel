@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.10
+
+- Persist direct LAN sign-in across browser closures and app restarts.
+- Recover dashboard state after a stalled request, network interruption, or standby.
+
 ## 1.1.9
 
 - Snap the bottom edge of a tile to a neighboring tile when resizing.

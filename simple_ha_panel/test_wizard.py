@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -12,7 +13,7 @@ from wsgiref.util import setup_testing_defaults
 from ha_discovery import DashboardReader, DiscoveryError, tile_for, view_entities
 from mock_ha import make_server, TOKEN
 from portable import Portable
-from wizard_app import WizardApp, password_matches
+from wizard_app import PANEL_SESSION_AGE, PANEL_SESSION_RENEW_AFTER, WizardApp, password_matches
 
 
 class FakeSocket:
@@ -147,6 +148,56 @@ class WizardTests(unittest.TestCase):
         self.assertEqual(self.call("/api/state", cookie=panel_cookie)[0], 200)
         self.assertEqual(self.call("/wizard/api/status", {}, cookie=panel_cookie)[0], 403)
         self.assertEqual(self.call("/auth/login", {"username": "owner", "password": "bad"})[0], 401)
+        self.assertEqual(self.fixture.service_payloads, [])
+
+    def test_lan_login_survives_restart_renews_and_can_be_revoked(self):
+        now = int(time.time())
+        account = {"username": "owner", "password": "long-password-123"}
+        self.assertEqual(self.call("/wizard/api/account", account, ingress=True)[0], 200)
+        tile = {"id": "outlet", "name": "Outlet", "group": "Room", "kind": "switch",
+                "actions": {name: {"entity": "switch.fixture_outlet", "service": "switch.turn_" + name}
+                            for name in ("on", "off")}}
+        self.assertEqual(self.call("/wizard/api/save", dict(self.connection, tiles=[tile]), ingress=True)[0], 200)
+
+        with patch("wizard_app.time.time", return_value=now):
+            status, headers, _ = self.call("/auth/login", account)
+            self.assertEqual(status, 200)
+            cookie = headers["Set-Cookie"]
+            self.assertIn("Max-Age=" + str(PANEL_SESSION_AGE), cookie)
+            self.assertIn("Expires=", cookie)
+            for flag in ("Secure", "HttpOnly", "SameSite=Strict"):
+                self.assertIn(flag, cookie)
+            device = cookie.split(";")[0]
+            second = self.call("/auth/login", account)[1]["Set-Cookie"].split(";")[0]
+            self.assertNotEqual(second, device)
+            self.assertNotIn(device.split("=", 1)[1], self.app.account.read_text())
+
+        self.app = WizardApp(Portable(self.path))
+        with patch("wizard_app.time.time", return_value=now + 43200 + 1):
+            self.assertEqual(self.call("/", cookie=device)[0], 200)
+            self.assertEqual(self.call("/login", cookie=device)[1]["Location"], "./")
+            status, headers, _ = self.call("/api/state", cookie=device)
+            self.assertEqual(status, 200)
+            self.assertEqual(headers["X-Panel-Session"], "lan")
+            self.assertNotIn("Set-Cookie", headers)
+            self.assertEqual(self.call("/wizard/api/status", {}, cookie=device)[0], 403)
+
+        with patch("wizard_app.time.time", return_value=now + PANEL_SESSION_RENEW_AFTER):
+            status, headers, _ = self.call("/api/state", cookie=device)
+            self.assertEqual(status, 200)
+            self.assertIn("Max-Age=" + str(PANEL_SESSION_AGE), headers["Set-Cookie"])
+        self.app = WizardApp(Portable(self.path))
+        with patch("wizard_app.time.time", return_value=now + PANEL_SESSION_AGE + 1):
+            self.assertEqual(self.call("/api/state", cookie=device)[0], 200)
+            expired, _, raw = self.call("/api/state", cookie=second)
+            self.assertEqual(expired, 401)
+            self.assertEqual(json.loads(raw)["code"], "panel_sign_in_required")
+            headers = self.call("/auth/logout", {}, cookie=device)[1]
+            self.assertIn("Max-Age=0", headers["Set-Cookie"])
+            self.assertEqual(self.call("/api/state", cookie=device)[0], 401)
+            fresh = self.call("/auth/login", account)[1]["Set-Cookie"].split(";")[0]
+            self.assertEqual(self.call("/wizard/api/account", dict(account, password="new-password-123"), ingress=True)[0], 200)
+            self.assertEqual(self.call("/api/state", cookie=fresh)[0], 401)
         self.assertEqual(self.fixture.service_payloads, [])
 
     @patch.dict(os.environ, {"SUPERVISOR_TOKEN": "fixture-only"})
