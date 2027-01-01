@@ -864,6 +864,35 @@ setTimeout(function () {
   }catch(error){out.textContent="FAIL: "+error.message;}
 },150);
 </script></body>""")
+    icon_picker = source.replace("</body>", """<script>
+setTimeout(function () {
+  var out=document.createElement("pre");out.id="browser-test-result";document.body.appendChild(out);
+  function check(ok,message){if(!ok)throw Error(message);}
+  function choose(field,value){field.value=value;field.dispatchEvent(new Event("change"));}
+  try {
+    document.getElementById("settings-open").click();
+    var settings=document.querySelector(".settings-tile");
+    settings.querySelector("[aria-expanded]").click();
+    var picker=settings.querySelector('select[aria-label="Tile 0 tile icon"]');
+    var values=Array.from(picker.options,function(option){return option.value;});
+    check(values.length===new Set(values).size && values.length>=50,"at least 50 distinct icons");
+    check(values.indexOf("⏻")>=0 && values.indexOf("joystick")>=0 && values.indexOf("standby")>=0,
+      "original power, joystick and standby are selectable");
+    choose(picker,"joystick");
+    check(picker.nextSibling.querySelector("svg path"),"selected icon preview renders");
+    choose(settings.querySelector(".all-button-mode"),"icon");
+    choose(settings.querySelector('select[aria-label="Button icon"]'),"standby");
+    document.getElementById("settings-close").click();
+    var saved=JSON.parse(localStorage.getItem("home-panel-settings-v1")).tiles.t0;
+    check(saved.icon==="joystick" && saved.presentation.on.icon==="standby","both choices saved");
+    var tile=document.querySelector(".tile");
+    check(tile.querySelector(".tile-icon svg path") && tile.querySelector(".action-icon svg path"),
+      "tile and action icons both render");
+    check(window.testPosts.length===0,"changing icons sends no device commands");
+    out.textContent="PASS";
+  }catch(error){out.textContent="FAIL: "+error.message;}
+},150);
+</script></body>""")
     power = source.replace("<script>\n(function", """<script>
 fixtures[0].kind="outlet";fixtures[0].state="on";fixtures[0].reason="PC is online";
 </script><script>\n(function""", 1)
@@ -890,6 +919,7 @@ setTimeout(function () {
                           ("free tile placement and button settings", placement),
                           ("responsive weather and insertion", responsive_insert),
                           ("saved tile size, placement and button order", saved), ("weather and icon sizing", weather),
+                          ("expanded icon picker", icon_picker),
                           ("protected outlet confirmation", power), ("wizard", wizard)):
       with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         page = Path(tmp) / "test.html"

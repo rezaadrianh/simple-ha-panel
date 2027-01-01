@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.11
+
+- Choose from 66 icons for tiles and buttons, including a joystick, game controller, standby display, LED strip, and robot vacuum.
+- Browse icons by category and preview your selection. Existing icon selections carry over.
+
 ## 1.1.10
 
 - Persist direct LAN sign-in across browser closures and app restarts.
